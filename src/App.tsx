@@ -1,5 +1,6 @@
 import {
   BarChart3,
+  BookOpen,
   Check,
   Coffee,
   Moon,
@@ -9,14 +10,16 @@ import {
   ShieldCheck,
   Smartphone,
   Sun,
+  Wind,
+  X,
 } from 'lucide-react';
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnalyticsPage } from './components/AnalyticsPage';
 import { ClockDisplay } from './components/ClockDisplay';
 import { EditPage } from './components/EditPage';
 import { SettingsPage } from './components/SettingsPage';
-import { XpBubbleBurst, XpBurstEvent } from './components/XpBubbleBurst';
+import { useOnlineStatus } from './hooks/useOnlineStatus';
 import {
   ADAPTIVE_LADDER_MINUTES,
   AppView,
@@ -39,12 +42,12 @@ import {
 } from './types/pomodoro';
 import { triggerHaptic } from './utils/haptics';
 import {
+  playBreathPhaseCue,
   playCompletionChime,
   playMilestoneChime,
   playPresenceConfirmChime,
   playPresencePromptChime,
   playTickSound,
-  playXpRewardChime,
   stopAmbientNoise,
   syncAmbientNoise,
 } from './utils/sound';
@@ -53,12 +56,17 @@ import {
   getMonolithRank,
   isWithinPeakWindow,
   loadClockFormat,
+  loadResumeCue,
+  loadSessionAnchor,
   loadSessions,
   loadSettings,
   loadTheme,
   loadTimerMode,
   loadXpState,
+  parseBackupJson,
   saveClockFormat,
+  saveResumeCue,
+  saveSessionAnchor,
   saveSessions,
   saveSettings,
   saveTheme,
@@ -108,6 +116,51 @@ function formatHoursMinutes(totalMinutes: number): string {
   return m === 0 ? `${h}h` : `${h}h ${m}m`;
 }
 
+function formatFinishDuration(totalSeconds: number): string {
+  const safe = Math.max(0, Math.round(totalSeconds));
+  if (safe < 60) return `${safe}s`;
+  const mins = Math.floor(safe / 60);
+  const secs = safe % 60;
+  if (mins >= 60) {
+    const h = Math.floor(mins / 60);
+    const m = mins % 60;
+    return m === 0 ? `${h}h` : `${h}h ${m}m`;
+  }
+  return secs > 0 && mins < 10 ? `${mins}m ${secs}s` : `${mins}m`;
+}
+
+interface FinishXpSummary {
+  id: number;
+  xpGained: number;
+  durationSeconds: number;
+  breakdown: string[];
+  carriedMinutes: number;
+}
+
+function AnimatedXpCount({ target }: { target: number }) {
+  const [display, setDisplay] = useState(0);
+
+  useEffect(() => {
+    if (target <= 0) {
+      setDisplay(0);
+      return;
+    }
+    let raf = 0;
+    const start = performance.now();
+    const duration = 480;
+    const step = (now: number) => {
+      const p = Math.min(1, (now - start) / duration);
+      const eased = 1 - Math.pow(1 - p, 3);
+      setDisplay(Math.round(target * eased));
+      if (p < 1) raf = requestAnimationFrame(step);
+    };
+    raf = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(raf);
+  }, [target]);
+
+  return <>{display}</>;
+}
+
 export default function App() {
   const [view, setView] = useState<AppView>(() => getInitialView());
   const [currentDayKey, setCurrentDayKey] = useState<string>(() => getLocalDayKey());
@@ -135,7 +188,18 @@ export default function App() {
   const [isAmbientPreviewing, setIsAmbientPreviewing] = useState<boolean>(false);
 
   const [distractions, setDistractions] = useState<number>(0);
-  const [xpBursts, setXpBursts] = useState<XpBurstEvent[]>([]);
+  const [sessionAnchor, setSessionAnchor] = useState<string>(() => loadSessionAnchor());
+  const [resumeCue, setResumeCue] = useState<string>(() => loadResumeCue());
+  const [nextStepDraft, setNextStepDraft] = useState<string>('');
+  const [showBreathProtocol, setShowBreathProtocol] = useState<boolean>(false);
+  const [breathTickMs, setBreathTickMs] = useState<number>(0);
+  const [holdResetProgress, setHoldResetProgress] = useState<number>(0);
+  const [holdResetHint, setHoldResetHint] = useState<boolean>(false);
+  const isOnline = useOnlineStatus();
+  const [finishXpSummary, setFinishXpSummary] = useState<FinishXpSummary | null>(null);
+  const finishSummaryTimeoutRef = useRef<number | null>(null);
+  const holdResetRafRef = useRef<number>(0);
+  const holdResetStartRef = useRef<number>(0);
   const [pendingPresenceCheck, setPendingPresenceCheck] = useState<{
     checkpoint: number;
     secondsLeft: number;
@@ -167,17 +231,21 @@ export default function App() {
     shieldedDaysRef.current = xpState.shieldedDayKeys ?? [];
   }, [xpState]);
 
-  // Sync Tailwind dark class & Android theme-color meta tag
+  // Sync Tailwind dark / E-Ink paper classes & Android theme-color meta tag
   useEffect(() => {
     const root = document.documentElement;
+    root.classList.remove('dark', 'eink');
     if (theme === 'dark') {
       root.classList.add('dark');
-    } else {
-      root.classList.remove('dark');
+    } else if (theme === 'eink') {
+      root.classList.add('eink');
     }
     const metaTheme = document.querySelector('meta[name="theme-color"]');
     if (metaTheme) {
-      metaTheme.setAttribute('content', theme === 'dark' ? '#000000' : '#ffffff');
+      metaTheme.setAttribute(
+        'content',
+        theme === 'dark' ? '#000000' : theme === 'eink' ? '#f2efe8' : '#ffffff',
+      );
     }
   }, [theme]);
 
@@ -213,6 +281,8 @@ export default function App() {
       setClockFormat(loadClockFormat());
       setSessions(nextSessions);
       setXpState(loadXpState(nextSessions));
+      setSessionAnchor(loadSessionAnchor());
+      setResumeCue(loadResumeCue());
     });
   }, []);
 
@@ -248,41 +318,56 @@ export default function App() {
   const todayLiveMinutes =
     todaySavedMinutes + (phase === 'focus' ? elapsedSeconds / 60 : 0);
 
-  const triggerXpBubble = useCallback(
-    (amount: number, label = '30m Deep Concentration') => {
-      const burstId = Date.now() + Math.floor(Math.random() * 10000);
-      setXpBursts((prev) => [...prev, { id: burstId, amount, label }]);
-      if (settings.soundEnabled) {
-        playXpRewardChime(settings.soundVolume);
+  const awardBonusXp = useCallback((amount: number) => {
+    const nextTotal = totalXpRef.current + amount;
+    totalXpRef.current = nextTotal;
+    sessionXpRef.current += amount;
+    const updatedXp: XpState = {
+      totalXp: nextTotal,
+      carryFocusSeconds: xpCarryRef.current,
+      shieldedDayKeys: shieldedDaysRef.current,
+    };
+    setXpState(updatedXp);
+    saveXpState(updatedXp);
+  }, []);
+
+  const showFinishXpSummary = useCallback(
+    (durationSec: number, bonusXp: number, bonusLabels: string[]) => {
+      if (finishSummaryTimeoutRef.current !== null) {
+        window.clearTimeout(finishSummaryTimeoutRef.current);
       }
-      window.setTimeout(() => {
-        setXpBursts((prev) => prev.filter((b) => b.id !== burstId));
-      }, 2500);
+      const totalXpGained = sessionXpRef.current;
+      const focusIntervalXp = Math.max(0, totalXpGained - bonusXp);
+      const breakdown: string[] = [];
+      if (focusIntervalXp > 0) {
+        breakdown.push(`+${focusIntervalXp} Focus`);
+      }
+      breakdown.push(...bonusLabels);
+
+      setNextStepDraft('');
+      setFinishXpSummary({
+        id: Date.now(),
+        xpGained: totalXpGained,
+        durationSeconds: Math.round(durationSec),
+        breakdown,
+        carriedMinutes: Math.floor(xpCarryRef.current / 60),
+      });
+
+      finishSummaryTimeoutRef.current = window.setTimeout(() => {
+        setFinishXpSummary(null);
+        finishSummaryTimeoutRef.current = null;
+      }, 9000);
     },
-    [settings.soundEnabled, settings.soundVolume],
+    [],
   );
 
-  const awardBonusXp = useCallback(
-    (amount: number, label: string, delayMs = 0) => {
-      const nextTotal = totalXpRef.current + amount;
-      totalXpRef.current = nextTotal;
-      sessionXpRef.current += amount;
-      const updatedXp: XpState = {
-        totalXp: nextTotal,
-        carryFocusSeconds: xpCarryRef.current,
-        shieldedDayKeys: shieldedDaysRef.current,
-      };
-      setXpState(updatedXp);
-      saveXpState(updatedXp);
-
-      if (delayMs > 0) {
-        window.setTimeout(() => triggerXpBubble(amount, label), delayMs);
-      } else {
-        triggerXpBubble(amount, label);
+  useEffect(() => {
+    return () => {
+      if (finishSummaryTimeoutRef.current !== null) {
+        window.clearTimeout(finishSummaryTimeoutRef.current);
       }
-    },
-    [triggerXpBubble],
-  );
+    };
+  }, []);
 
   // 10-Second Grace Pause Buffer countdown when paused mid-focus
   useEffect(() => {
@@ -331,6 +416,7 @@ export default function App() {
     triggerHaptic('light', settings.hapticsEnabled);
     const nextRunning = !isRunning;
     if (nextRunning) {
+      setFinishXpSummary(null);
       setGraceSecondsRemaining(null);
       enforceMobilePortraitFullscreen();
     } else if (settings.gracePauseEnabled && phase === 'focus' && elapsedRef.current > 0) {
@@ -389,14 +475,63 @@ export default function App() {
     }
   }, [isAmbientPreviewing, view]);
 
-  // Generative ambient soundscape lifecycle (active timer or Settings preview)
+  // Generative dual-layer ambient soundscape lifecycle
   useEffect(() => {
     const shouldPlay = isRunning || (view === 'settings' && isAmbientPreviewing);
-    syncAmbientNoise(settings.ambientNoise, shouldPlay, settings.ambientVolume);
-  }, [isAmbientPreviewing, isRunning, settings.ambientNoise, settings.ambientVolume, view]);
+    syncAmbientNoise(
+      settings.ambientNoise,
+      shouldPlay,
+      settings.ambientVolume,
+      settings.ambientLayer2,
+    );
+  }, [
+    isAmbientPreviewing,
+    isRunning,
+    settings.ambientLayer2,
+    settings.ambientNoise,
+    settings.ambientVolume,
+    view,
+  ]);
+
+  // Close Box Breathing protocol automatically when returning to focus
+  useEffect(() => {
+    if (phase === 'focus' && showBreathProtocol) {
+      setShowBreathProtocol(false);
+    }
+  }, [phase, showBreathProtocol]);
+
+  // Guided 4-4-4-4 Box Breathing loop
+  useEffect(() => {
+    if (!showBreathProtocol) return;
+    const start = performance.now();
+    let lastStage = -1;
+    let raf = 0;
+
+    const tick = (now: number) => {
+      const elapsed = now - start;
+      setBreathTickMs(elapsed);
+      const stageIdx = Math.floor((elapsed % 16000) / 4000);
+      if (stageIdx !== lastStage) {
+        lastStage = stageIdx;
+        if (settings.soundEnabled) {
+          const stages = ['inhale', 'hold1', 'exhale', 'hold2'] as const;
+          playBreathPhaseCue(stages[stageIdx], settings.soundVolume);
+        }
+      }
+      raf = requestAnimationFrame(tick);
+    };
+
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [settings.soundEnabled, settings.soundVolume, showBreathProtocol]);
 
   useEffect(() => {
-    return () => stopAmbientNoise();
+    return () => {
+      stopAmbientNoise();
+      if (holdResetRafRef.current) {
+        cancelAnimationFrame(holdResetRafRef.current);
+      }
+    };
   }, []);
 
   // Zen Auto-Fade & OLED Focus Curtain while running
@@ -461,12 +596,14 @@ export default function App() {
       if (cleanSec < 5) return null;
       const newId = `sess-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
       const totalChecks = presenceConfirmedRef.current + presenceMissedRef.current;
+      const cleanAnchor = sessionAnchor.trim();
       const newRecord: SessionRecord = {
         id: newId,
         type,
         mode: modeUsed,
         durationSeconds: cleanSec,
         completedAt: new Date().toISOString(),
+        ...(cleanAnchor ? { anchor: cleanAnchor } : {}),
         ...(type === 'focus'
           ? {
               distractions,
@@ -490,19 +627,24 @@ export default function App() {
       });
       return newId;
     },
-    [distractions],
+    [distractions, sessionAnchor],
   );
 
   const evaluateCompletionXpBonuses = useCallback(
-    (durationSec: number) => {
-      let delay = 0;
+    (durationSec: number): { bonusXp: number; labels: string[] } => {
+      let bonusXp = 0;
+      const labels: string[] = [];
       if (durationSec >= 25 * 60 && distractions === 0) {
-        awardBonusXp(XP_ZERO_URGE_BONUS, 'Zero-Urge Purity', delay);
-        delay += 550;
+        awardBonusXp(XP_ZERO_URGE_BONUS);
+        bonusXp += XP_ZERO_URGE_BONUS;
+        labels.push(`+${XP_ZERO_URGE_BONUS} Zero-Urge`);
       }
       if (durationSec >= 15 * 60 && isPeakWindow) {
-        awardBonusXp(XP_PEAK_WINDOW_BONUS, 'Peak Window Bonus', delay);
+        awardBonusXp(XP_PEAK_WINDOW_BONUS);
+        bonusXp += XP_PEAK_WINDOW_BONUS;
+        labels.push(`+${XP_PEAK_WINDOW_BONUS} Peak Window`);
       }
+      return { bonusXp, labels };
     },
     [awardBonusXp, distractions, isPeakWindow],
   );
@@ -551,7 +693,8 @@ export default function App() {
       getPhaseTotalSeconds(phase) + (phase === 'focus' ? ignitionBonusSecondsRef.current : 0);
 
     if (phase === 'focus') {
-      evaluateCompletionXpBonuses(totalSec);
+      const { bonusXp, labels } = evaluateCompletionXpBonuses(totalSec);
+      showFinishXpSummary(totalSec, bonusXp, labels);
     }
 
     appendSession(phase === 'focus' ? 'focus' : 'break', 'countdown', totalSec);
@@ -620,6 +763,7 @@ export default function App() {
     settings.soundProfile,
     settings.soundVolume,
     settings.ultradianTrackerEnabled,
+    showFinishXpSummary,
   ]);
 
   const handleConfirmPresence = useCallback(() => {
@@ -691,7 +835,6 @@ export default function App() {
           };
           setXpState(updatedXp);
           saveXpState(updatedXp);
-          triggerXpBubble(xpDelta, '30m Deep Concentration');
         } else {
           xpCarryRef.current = nextCarry;
         }
@@ -808,7 +951,6 @@ export default function App() {
     settings.ultradianTrackerEnabled,
     timerMode,
     triggerPresenceAlert,
-    triggerXpBubble,
   ]);
 
   const isCountingDown = timerMode === 'countdown' || phase !== 'focus';
@@ -841,6 +983,10 @@ export default function App() {
       ? Math.floor(elapsedSeconds / Math.max(2, settings.flowtimeRatio))
       : 0;
   const earnedBreakMinutes = Math.round(earnedBreakSeconds / 60);
+
+  useEffect(() => {
+    window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+  }, [view]);
 
   // Sync browser tab title
   useEffect(() => {
@@ -1014,7 +1160,8 @@ export default function App() {
     const totalSec = elapsedSeconds + ignitionBonusSecondsRef.current;
     if (totalSec >= 5) {
       triggerHaptic('complete', settings.hapticsEnabled);
-      evaluateCompletionXpBonuses(totalSec);
+      const { bonusXp, labels } = evaluateCompletionXpBonuses(totalSec);
+      showFinishXpSummary(totalSec, bonusXp, labels);
       appendSession('focus', 'countup', totalSec);
     }
 
@@ -1140,6 +1287,111 @@ export default function App() {
     saveXpState(clearedXp);
   };
 
+  const handleImportBackup = useCallback((rawJson: string): boolean => {
+    const parsed = parseBackupJson(rawJson);
+    if (!parsed) return false;
+    if (parsed.theme) {
+      setTheme(parsed.theme);
+      saveTheme(parsed.theme);
+    }
+    if (parsed.clockFormat) {
+      setClockFormat(parsed.clockFormat);
+      saveClockFormat(parsed.clockFormat);
+    }
+    if (parsed.settings) {
+      setSettings(parsed.settings);
+      saveSettings(parsed.settings);
+    }
+    if (parsed.sessions) {
+      setSessions(parsed.sessions);
+      saveSessions(parsed.sessions);
+      if (!parsed.xpState) {
+        const nextXp = loadXpState(parsed.sessions);
+        setXpState(nextXp);
+        saveXpState(nextXp);
+      }
+    }
+    if (parsed.xpState) {
+      setXpState(parsed.xpState);
+      saveXpState(parsed.xpState);
+    }
+    return true;
+  }, []);
+
+  const handleScrubMinutes = useCallback(
+    (deltaMinutes: number) => {
+      if (isRunning || isIgnition || elapsedRef.current >= 1 || deltaMinutes === 0) return;
+      triggerHaptic('light', settings.hapticsEnabled);
+      if (settings.soundEnabled) {
+        playTickSound(settings.soundVolume, true);
+      }
+      if (timerMode === 'countup' && phase === 'focus') {
+        const next = Math.max(5, Math.min(240, settings.countUpTargetMinutes + deltaMinutes));
+        const updated = { ...settings, countUpTargetMinutes: next };
+        setSettings(updated);
+        saveSettings(updated);
+        return;
+      }
+      if (phase === 'focus') {
+        const next = Math.max(1, Math.min(180, settings.focusMinutes + deltaMinutes));
+        const updated = { ...settings, focusMinutes: next, adaptiveLadderEnabled: false };
+        setSettings(updated);
+        saveSettings(updated);
+      } else if (phase === 'shortBreak') {
+        const next = Math.max(1, Math.min(60, settings.shortBreakMinutes + deltaMinutes));
+        const updated = { ...settings, shortBreakMinutes: next };
+        setSettings(updated);
+        saveSettings(updated);
+      } else {
+        const next = Math.max(1, Math.min(90, settings.longBreakMinutes + deltaMinutes));
+        const updated = { ...settings, longBreakMinutes: next };
+        setSettings(updated);
+        saveSettings(updated);
+      }
+    },
+    [isIgnition, isRunning, phase, settings, timerMode],
+  );
+
+  const requiresHoldReset =
+    settings.holdToAbandonEnabled && phase === 'focus' && elapsedSeconds >= 10;
+
+  const cancelHoldReset = useCallback(() => {
+    if (holdResetRafRef.current) {
+      cancelAnimationFrame(holdResetRafRef.current);
+      holdResetRafRef.current = 0;
+    }
+    setHoldResetProgress((prev) => {
+      if (prev > 0 && prev < 1) {
+        setHoldResetHint(true);
+        window.setTimeout(() => setHoldResetHint(false), 1800);
+      }
+      return 0;
+    });
+  }, []);
+
+  const handleResetPointerDown = useCallback(() => {
+    if (!requiresHoldReset) {
+      handleReset();
+      return;
+    }
+    setHoldResetHint(false);
+    holdResetStartRef.current = performance.now();
+    const HOLD_DURATION_MS = 3000;
+    const step = (now: number) => {
+      const p = Math.min(1, (now - holdResetStartRef.current) / HOLD_DURATION_MS);
+      setHoldResetProgress(p);
+      if (p >= 1) {
+        holdResetRafRef.current = 0;
+        setHoldResetProgress(0);
+        triggerHaptic('complete', settings.hapticsEnabled);
+        handleReset();
+        return;
+      }
+      holdResetRafRef.current = requestAnimationFrame(step);
+    };
+    holdResetRafRef.current = requestAnimationFrame(step);
+  }, [handleReset, requiresHoldReset, settings.hapticsEnabled]);
+
   const handleAddStudiedSession = useCallback(
     (minutes: number, completedAtIso: string) => {
       const cleanMin = Math.max(1, Math.min(720, Math.round(minutes)));
@@ -1188,116 +1440,120 @@ export default function App() {
   );
 
   return (
-    <>
-      <AnimatePresence mode="wait">
-        {view === 'analytics' && (
-          <motion.div
-            key="view-analytics"
-            initial={{ opacity: 0, y: 12, scale: 0.99 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: -10, scale: 0.99 }}
-            transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
-          >
-            <AnalyticsPage
-              sessions={sessions}
-              settings={settings}
-              theme={theme}
-              xpState={xpState}
-              currentDayKey={currentDayKey}
-              onActivateStreakShield={handleActivateStreakShield}
-              onAddStudiedSession={handleAddStudiedSession}
-              onDeleteSession={handleDeleteSession}
-              onNavigate={setView}
-              onClearHistory={handleClearHistory}
-            />
-          </motion.div>
-        )}
+    <MotionConfig reducedMotion="user">
+      <div className="relative min-h-dvh w-full overflow-x-clip bg-white dark:bg-black transition-colors duration-300">
+        <AnimatePresence mode="popLayout" initial={false}>
+          {view === 'analytics' && (
+            <motion.div
+              key="view-analytics"
+              initial={{ opacity: 0, y: 18, scale: 0.99 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 12, scale: 0.99 }}
+              transition={{ duration: 0.34, ease: [0.22, 1, 0.36, 1] }}
+              className="w-full will-change-transform"
+            >
+              <AnalyticsPage
+                sessions={sessions}
+                settings={settings}
+                theme={theme}
+                xpState={xpState}
+                currentDayKey={currentDayKey}
+                onActivateStreakShield={handleActivateStreakShield}
+                onAddStudiedSession={handleAddStudiedSession}
+                onDeleteSession={handleDeleteSession}
+                onNavigate={setView}
+                onClearHistory={handleClearHistory}
+              />
+            </motion.div>
+          )}
 
-        {view === 'settings' && (
-          <motion.div
-            key="view-settings"
-            initial={{ opacity: 0, y: 12, scale: 0.99 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: -10, scale: 0.99 }}
-            transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
-          >
-            <SettingsPage
-              theme={theme}
-              onChangeTheme={handleChangeTheme}
-              clockFormat={clockFormat}
-              onChangeClockFormat={handleChangeClockFormat}
-              settings={settings}
-              onUpdateSettings={handleUpdateSettings}
-              sessions={sessions}
-              xpState={xpState}
-              onStartIgnition={handleStartIgnition}
-              isAmbientPreviewing={isAmbientPreviewing}
-              onToggleAmbientPreview={() => setIsAmbientPreviewing((p) => !p)}
-              onPreviewXpBurst={() => triggerXpBubble(5, '30m Deep Concentration')}
-              onNavigate={setView}
-              onResetAllData={handleClearHistory}
-            />
-          </motion.div>
-        )}
+          {view === 'settings' && (
+            <motion.div
+              key="view-settings"
+              initial={{ opacity: 0, y: 18, scale: 0.99 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 12, scale: 0.99 }}
+              transition={{ duration: 0.34, ease: [0.22, 1, 0.36, 1] }}
+              className="w-full will-change-transform"
+            >
+              <SettingsPage
+                theme={theme}
+                onChangeTheme={handleChangeTheme}
+                clockFormat={clockFormat}
+                onChangeClockFormat={handleChangeClockFormat}
+                settings={settings}
+                onUpdateSettings={handleUpdateSettings}
+                sessions={sessions}
+                xpState={xpState}
+                onStartIgnition={handleStartIgnition}
+                isAmbientPreviewing={isAmbientPreviewing}
+                onToggleAmbientPreview={() => setIsAmbientPreviewing((p) => !p)}
+                onNavigate={setView}
+                onImportBackup={handleImportBackup}
+                onResetAllData={handleClearHistory}
+              />
+            </motion.div>
+          )}
 
-        {view === 'edit' && (
-          <motion.div
-            key="view-edit"
-            initial={{ opacity: 0, y: 12, scale: 0.99 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: -10, scale: 0.99 }}
-            transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
-          >
-            <EditPage
-              timerMode={timerMode}
-              phase={phase}
-              settings={settings}
-              onSwitchMode={handleSwitchMode}
-              onSelectCountdownPhase={handleSelectCountdownPhase}
-              onUpdatePhaseMinutes={handleUpdatePhaseMinutes}
-              onUpdateSettings={handleUpdateSettings}
-              onResetCountdownDefaults={() => {
-                handleUpdateSettings({
-                  ...settings,
-                  focusMinutes: 25,
-                  shortBreakMinutes: 5,
-                  longBreakMinutes: 15,
-                  adaptiveLadderEnabled: false,
-                });
-                if (!isRunning) {
-                  setIsIgnition(false);
-                  setCustomBreakSeconds(null);
-                  setGraceSecondsRemaining(null);
-                  elapsedRef.current = 0;
-                  lastSecondRef.current = 0;
-                  lastBeatRef.current = 0;
-                  setElapsedSeconds(0);
-                  setResetNonce((n) => n + 1);
+          {view === 'edit' && (
+            <motion.div
+              key="view-edit"
+              initial={{ opacity: 0, y: 18, scale: 0.99 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 12, scale: 0.99 }}
+              transition={{ duration: 0.34, ease: [0.22, 1, 0.36, 1] }}
+              className="w-full will-change-transform"
+            >
+              <EditPage
+                timerMode={timerMode}
+                phase={phase}
+                settings={settings}
+                onSwitchMode={handleSwitchMode}
+                onSelectCountdownPhase={handleSelectCountdownPhase}
+                onUpdatePhaseMinutes={handleUpdatePhaseMinutes}
+                onUpdateSettings={handleUpdateSettings}
+                onResetCountdownDefaults={() => {
+                  handleUpdateSettings({
+                    ...settings,
+                    focusMinutes: 25,
+                    shortBreakMinutes: 5,
+                    longBreakMinutes: 15,
+                    adaptiveLadderEnabled: false,
+                  });
+                  if (!isRunning) {
+                    setIsIgnition(false);
+                    setCustomBreakSeconds(null);
+                    setGraceSecondsRemaining(null);
+                    elapsedRef.current = 0;
+                    lastSecondRef.current = 0;
+                    lastBeatRef.current = 0;
+                    setElapsedSeconds(0);
+                    setResetNonce((n) => n + 1);
+                  }
+                }}
+                onResetCountUpDefaults={() =>
+                  handleUpdateSettings({
+                    ...settings,
+                    countUpTargetMinutes: 50,
+                    dailyGoalMinutes: 150,
+                  })
                 }
-              }}
-              onResetCountUpDefaults={() =>
-                handleUpdateSettings({
-                  ...settings,
-                  countUpTargetMinutes: 50,
-                  dailyGoalMinutes: 150,
-                })
-              }
-              onBack={() => setView('dashboard')}
-            />
-          </motion.div>
-        )}
+                onBack={() => setView('dashboard')}
+              />
+            </motion.div>
+          )}
 
-        {view === 'dashboard' && (
-          <motion.div
-            key="view-dashboard"
-            initial={{ opacity: 0, y: 12, scale: 0.99 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: -10, scale: 0.99 }}
-            transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
-            className={`relative h-dvh w-full overflow-hidden bg-white dark:bg-black text-black dark:text-white transition-colors duration-300 ${
-              isOledCurtainActive ? '' : 'atelier-grid-bg'
-            }`}
-          >
+          {view === 'dashboard' && (
+            <motion.div
+              key="view-dashboard"
+              initial={{ opacity: 0, scale: 0.985 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.985 }}
+              transition={{ duration: 0.34, ease: [0.22, 1, 0.36, 1] }}
+              className={`relative h-dvh w-full overflow-hidden bg-white dark:bg-black text-black dark:text-white transition-colors duration-300 will-change-transform ${
+                isOledCurtainActive ? '' : 'atelier-grid-bg'
+              }`}
+            >
             {/* Top-Left Corner: Settings, Analytics & Quick Polarity Switch */}
             <div
               className={`fixed top-[max(1rem,env(safe-area-inset-top))] left-4 sm:top-6 sm:left-6 z-30 flex items-center gap-2 transition-opacity duration-500 ${chromeOpacityClass}`}
@@ -1333,12 +1589,22 @@ export default function App() {
                 whileHover={{ scale: 1.07 }}
                 whileTap={{ scale: 0.93 }}
                 transition={{ duration: 0.14 }}
-                onClick={() => handleChangeTheme(theme === 'light' ? 'dark' : 'light')}
-                aria-label={theme === 'light' ? 'Switch to black theme' : 'Switch to light theme'}
-                title={theme === 'light' ? 'Black Theme' : 'Light Theme'}
+                onClick={() =>
+                  handleChangeTheme(
+                    theme === 'light' ? 'eink' : theme === 'eink' ? 'dark' : 'light',
+                  )
+                }
+                aria-label="Cycle contrast theme (Light, E-Ink Paper, True Black)"
+                title={`Theme: ${theme === 'light' ? 'Pure Light' : theme === 'eink' ? 'E-Ink Paper' : 'True Black'} (tap to switch)`}
                 className="w-10 h-10 inline-flex items-center justify-center rounded-xl border-2 border-black dark:border-white bg-white text-black dark:bg-black dark:text-white hover:bg-black hover:text-white dark:hover:bg-white dark:hover:text-black transition-colors cursor-pointer shadow-[0_6px_18px_rgba(0,0,0,0.12)] dark:shadow-[0_6px_18px_rgba(255,255,255,0.08)]"
               >
-                {theme === 'light' ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4" />}
+                {theme === 'light' ? (
+                  <BookOpen className="w-4 h-4" />
+                ) : theme === 'eink' ? (
+                  <Moon className="w-4 h-4" />
+                ) : (
+                  <Sun className="w-4 h-4" />
+                )}
               </motion.button>
             </div>
 
@@ -1468,9 +1734,41 @@ export default function App() {
                     <span>Edit</span>
                   </motion.button>
                 </div>
+
+                {/* Single-line Focus Intention Anchor (unboxed, clean, hides in OLED Curtain) */}
+                <div className="w-full max-w-[270px] sm:max-w-[320px] flex items-center justify-center gap-1.5">
+                  <input
+                    type="text"
+                    maxLength={48}
+                    value={sessionAnchor}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setSessionAnchor(val);
+                      saveSessionAnchor(val);
+                    }}
+                    placeholder={
+                      resumeCue ? `Resume: ${resumeCue}` : 'Set session anchor...'
+                    }
+                    aria-label="Single-line session anchor"
+                    className="w-full bg-transparent text-center text-[11px] sm:text-xs font-semibold text-black/80 dark:text-white/85 placeholder:text-black/40 dark:placeholder:text-white/45 border-b border-transparent focus:border-black/35 dark:focus:border-white/40 focus:outline-none py-0.5 transition-colors"
+                  />
+                  {resumeCue && !sessionAnchor && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSessionAnchor(resumeCue);
+                        saveSessionAnchor(resumeCue);
+                      }}
+                      title="Use saved resume cue"
+                      className="text-[10px] font-bold uppercase tracking-wider opacity-60 hover:opacity-100 cursor-pointer shrink-0"
+                    >
+                      Use
+                    </button>
+                  )}
+                </div>
               </div>
 
-              {/* Center Clock Stage (Bigger, Minimal, Rotating, Swipeable) */}
+              {/* Center Clock Stage (Bigger, Minimal, Rotating, Swipeable, Crown-Wind) */}
               <div className="flex items-center justify-center min-h-0 py-1">
                 <ClockDisplay
                   format={clockFormat}
@@ -1481,12 +1779,14 @@ export default function App() {
                   isRunning={isRunning}
                   isIgnition={isIgnition}
                   onToggleRun={handleToggleRun}
+                  onScrubMinutes={handleScrubMinutes}
                   resetNonce={resetNonce}
                   displaySeconds={displaySeconds}
                   elapsedSeconds={elapsedSeconds}
                   fractionalSeconds={fractionalSeconds}
                   progress={progress}
                   ultradianProgress={ultradianProgress}
+                  dailyGoalProgressPct={dailyGoalProgressPct}
                   completedRounds={completedRounds}
                   longBreakInterval={settings.longBreakInterval}
                   countUpTargetMinutes={settings.countUpTargetMinutes}
@@ -1626,17 +1926,47 @@ export default function App() {
                     >
                       <motion.button
                         type="button"
-                        whileHover={{ scale: 1.07 }}
-                        whileTap={{ scale: 0.92 }}
+                        whileHover={{ scale: 1.05 }}
+                        whileTap={{ scale: 0.94 }}
                         transition={{ duration: 0.14 }}
-                        onClick={handleReset}
-                        aria-label="Reset timer"
-                        title="Reset"
-                        className="h-9 px-3.5 inline-flex items-center justify-center gap-1.5 rounded-xl border-2 border-black dark:border-white bg-white text-black dark:bg-black dark:text-white hover:bg-black hover:text-white dark:hover:bg-white dark:hover:text-black text-xs font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                        onPointerDown={handleResetPointerDown}
+                        onPointerUp={cancelHoldReset}
+                        onPointerLeave={cancelHoldReset}
+                        onPointerCancel={cancelHoldReset}
+                        aria-label={requiresHoldReset ? 'Hold 3 seconds to reset timer' : 'Reset timer'}
+                        title={requiresHoldReset ? 'Hold 3s to abandon active focus' : 'Reset'}
+                        className="relative overflow-hidden h-9 px-3.5 inline-flex items-center justify-center gap-1.5 rounded-xl border-2 border-black dark:border-white bg-white text-black dark:bg-black dark:text-white hover:bg-black hover:text-white dark:hover:bg-white dark:hover:text-black text-xs font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 select-none"
                       >
-                        <RotateCcw className="w-3.5 h-3.5" />
-                        <span>Reset</span>
+                        {holdResetProgress > 0 && (
+                          <span
+                            aria-hidden="true"
+                            className="absolute inset-y-0 left-0 bg-black/20 dark:bg-white/25 pointer-events-none"
+                            style={{ width: `${holdResetProgress * 100}%` }}
+                          />
+                        )}
+                        <RotateCcw className="w-3.5 h-3.5 relative z-10" />
+                        <span className="relative z-10">
+                          {holdResetProgress > 0
+                            ? `Hold ${Math.ceil((1 - holdResetProgress) * 3)}s`
+                            : holdResetHint
+                              ? 'Hold 3s'
+                              : 'Reset'}
+                        </span>
                       </motion.button>
+
+                      {phase !== 'focus' && (
+                        <motion.button
+                          type="button"
+                          whileHover={{ scale: 1.04 }}
+                          whileTap={{ scale: 0.94 }}
+                          transition={{ duration: 0.14 }}
+                          onClick={() => setShowBreathProtocol(true)}
+                          className="h-9 px-3.5 inline-flex items-center justify-center gap-1.5 rounded-xl border-2 border-black dark:border-white bg-black text-white dark:bg-white dark:text-black hover:bg-white hover:text-black dark:hover:bg-black dark:hover:text-white text-xs font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                        >
+                          <Wind className="w-3.5 h-3.5" />
+                          <span>Box Breath</span>
+                        </motion.button>
+                      )}
 
                       {phase === 'focus' && (isRunning || elapsedSeconds > 0) && (
                         <motion.button
@@ -1696,7 +2026,7 @@ export default function App() {
                       ? settings.presenceCheckEnabled && phase === 'focus' && !isIgnition
                         ? `Click clock to pause · Check-in every ${settings.presenceIntervalMinutes}m`
                         : 'Click clock to pause'
-                      : 'Click clock to start'}
+                      : 'Click clock to start · Swipe dial for modes'}
                 </div>
               </div>
             </main>
@@ -1704,8 +2034,165 @@ export default function App() {
         )}
       </AnimatePresence>
 
-      {/* Global Spring-Animated +5/+3/+2 XP Rising Bubble Burst */}
-      <XpBubbleBurst bursts={xpBursts} />
+      {/* Clean Finish XP Summary Card + Optional Next-Step Resume Bookmark */}
+      <AnimatePresence>
+        {view === 'dashboard' && finishXpSummary && (
+          <motion.div
+            key={finishXpSummary.id}
+            initial={{ opacity: 0, y: 18, scale: 0.95 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 10, scale: 0.96 }}
+            transition={{ duration: 0.32, ease: [0.22, 1, 0.36, 1] }}
+            className="fixed bottom-[max(5.5rem,calc(env(safe-area-inset-bottom)+5.25rem))] left-1/2 -translate-x-1/2 z-30 w-[min(92vw,390px)]"
+          >
+            <div className="rounded-2xl border-2 border-black dark:border-white bg-black text-white dark:bg-white dark:text-black px-4 py-3 shadow-[0_18px_42px_rgba(0,0,0,0.24)] dark:shadow-[0_18px_42px_rgba(255,255,255,0.14)] space-y-2.5">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-9 h-9 rounded-xl border border-current/25 bg-white text-black dark:bg-black dark:text-white flex items-center justify-center shrink-0">
+                    <Check className="w-4 h-4 stroke-[2.6]" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 text-xs font-bold">
+                      <span>Session Complete</span>
+                      <span className="opacity-50">·</span>
+                      <span className="font-mono-tabular">
+                        {formatFinishDuration(finishXpSummary.durationSeconds)}
+                      </span>
+                    </div>
+                    <div className="text-[11px] font-mono-tabular opacity-80 truncate mt-0.5">
+                      {finishXpSummary.breakdown.length > 0
+                        ? finishXpSummary.breakdown.join(' · ')
+                        : `${finishXpSummary.carriedMinutes}/30m banked toward +5 XP`}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  <div className="text-right">
+                    <div className="text-base sm:text-lg font-extrabold font-mono-tabular leading-none">
+                      +<AnimatedXpCount target={finishXpSummary.xpGained} /> XP
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setFinishXpSummary(null)}
+                    aria-label="Dismiss session XP summary"
+                    className="w-7 h-7 rounded-lg inline-flex items-center justify-center opacity-70 hover:opacity-100 transition-opacity cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const clean = nextStepDraft.trim();
+                  if (clean) {
+                    setResumeCue(clean);
+                    saveResumeCue(clean);
+                  }
+                  setFinishXpSummary(null);
+                }}
+                className="flex items-center gap-2 pt-2 border-t border-current/20"
+              >
+                <input
+                  type="text"
+                  maxLength={60}
+                  value={nextStepDraft}
+                  onFocus={() => {
+                    if (finishSummaryTimeoutRef.current !== null) {
+                      window.clearTimeout(finishSummaryTimeoutRef.current);
+                      finishSummaryTimeoutRef.current = null;
+                    }
+                  }}
+                  onChange={(e) => setNextStepDraft(e.target.value)}
+                  placeholder="Optional: Next step when I return..."
+                  className="flex-1 min-w-0 bg-transparent text-[11px] placeholder:opacity-60 focus:outline-none"
+                />
+                {nextStepDraft.trim() && (
+                  <button
+                    type="submit"
+                    className="px-2.5 py-1 rounded-md bg-white text-black dark:bg-black dark:text-white text-[10px] font-bold cursor-pointer shrink-0"
+                  >
+                    Bookmark
+                  </button>
+                )}
+              </form>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Guided Break Recovery Protocol Modal (4-4-4-4 Box Breathing + 20-20-20 Eye Relief) */}
+      <AnimatePresence>
+        {showBreathProtocol && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.25 }}
+            className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-white/95 dark:bg-black/95 backdrop-blur-md text-black dark:text-white p-6"
+          >
+            {(() => {
+              const cycle = breathTickMs % 16000;
+              const stageIdx = Math.floor(cycle / 4000);
+              const stageProgress = (cycle % 4000) / 4000;
+              const stages = ['Inhale', 'Hold', 'Exhale', 'Hold'] as const;
+              const scale =
+                stageIdx === 0
+                  ? 0.65 + stageProgress * 0.45
+                  : stageIdx === 1
+                    ? 1.1
+                    : stageIdx === 2
+                      ? 1.1 - stageProgress * 0.45
+                      : 0.65;
+              const secLeft = Math.max(1, Math.ceil((4000 - (cycle % 4000)) / 1000));
+              return (
+                <div className="w-full max-w-sm flex flex-col items-center text-center gap-7">
+                  <div className="space-y-1">
+                    <div className="text-xs font-bold uppercase tracking-[0.24em] opacity-65">
+                      Active Recovery Protocol
+                    </div>
+                    <h2 className="text-xl font-extrabold tracking-tight">4-4-4-4 Box Breathing</h2>
+                  </div>
+
+                  <div className="relative w-52 h-52 flex items-center justify-center">
+                    <div
+                      className="w-44 h-44 rounded-3xl border-2 border-black dark:border-white flex flex-col items-center justify-center transition-transform duration-150"
+                      style={{ transform: `scale(${scale.toFixed(3)})` }}
+                    >
+                      <span className="text-xl font-extrabold tracking-tight">
+                        {stages[stageIdx]}
+                      </span>
+                      <span className="text-sm font-mono-tabular opacity-75 mt-1">{secLeft}s</span>
+                    </div>
+                  </div>
+
+                  <p className="text-xs text-black/70 dark:text-white/75 max-w-xs leading-relaxed">
+                    20-20-20 Eye Relief: Rest your gaze on an object 20 feet away while breathing smoothly.
+                  </p>
+
+                  <button
+                    type="button"
+                    onClick={() => setShowBreathProtocol(false)}
+                    className="px-5 py-2.5 rounded-xl border-2 border-black dark:border-white bg-black text-white dark:bg-white dark:text-black text-xs font-bold hover:bg-white hover:text-black dark:hover:bg-black dark:hover:text-white transition-colors cursor-pointer"
+                  >
+                    Return to Break Dial
+                  </button>
+                </div>
+              );
+            })()}
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Non-intrusive Offline Indicator */}
+      {!isOnline && (
+        <div className="fixed bottom-3 left-4 z-40 rounded-lg border border-black/25 dark:border-white/30 bg-white/95 dark:bg-black/95 px-2.5 py-1 text-[11px] font-semibold font-mono-tabular">
+          Offline Ready · Local Mode
+        </div>
+      )}
 
       {/* Mobile Handheld Portrait-Only Guard (hidden on desktop and mobile portrait) */}
       <div className="portrait-lock-overlay fixed inset-0 z-[100] flex-col items-center justify-center gap-4 bg-white dark:bg-black text-black dark:text-white p-8 text-center">
@@ -1719,6 +2206,7 @@ export default function App() {
           </p>
         </div>
       </div>
-    </>
+    </div>
+    </MotionConfig>
   );
 }

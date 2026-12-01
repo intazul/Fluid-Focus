@@ -21,6 +21,8 @@ export const STORAGE_KEYS = {
   CLOCK_FORMAT: 'monolith_pomo_clock_format',
   TIMER_MODE: 'monolith_pomo_timer_mode',
   XP_STATE: 'monolith_pomo_xp_state',
+  SESSION_ANCHOR: 'monolith_pomo_session_anchor',
+  RESUME_CUE: 'monolith_pomo_resume_cue',
 } as const;
 
 const CHANNEL_NAME = 'monolith_pomodoro_sync';
@@ -147,7 +149,7 @@ export function saveXpState(xpState: XpState): void {
 export function loadTheme(): ThemeMode {
   try {
     const saved = localStorage.getItem(STORAGE_KEYS.THEME);
-    if (saved === 'light' || saved === 'dark') return saved;
+    if (saved === 'light' || saved === 'dark' || saved === 'eink') return saved;
   } catch {
     // ignore
   }
@@ -214,10 +216,21 @@ export function saveSettings(settings: PomodoroSettings): void {
   }
 }
 
+const VALID_CLOCK_FORMATS: ClockFormat[] = [
+  'digital',
+  'both',
+  'analogue',
+  'splitflap',
+  'chronograph',
+  'eclipse',
+];
+
 export function loadClockFormat(): ClockFormat {
   try {
     const raw = localStorage.getItem(STORAGE_KEYS.CLOCK_FORMAT);
-    if (raw === 'digital' || raw === 'analogue' || raw === 'both') return raw;
+    if (raw && (VALID_CLOCK_FORMATS as string[]).includes(raw)) {
+      return raw as ClockFormat;
+    }
   } catch {
     // ignore
   }
@@ -246,6 +259,40 @@ export function loadTimerMode(): TimerMode {
 export function saveTimerMode(mode: TimerMode): void {
   try {
     localStorage.setItem(STORAGE_KEYS.TIMER_MODE, mode);
+    broadcastStateChange();
+  } catch {
+    // ignore
+  }
+}
+
+export function loadSessionAnchor(): string {
+  try {
+    return localStorage.getItem(STORAGE_KEYS.SESSION_ANCHOR) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+export function saveSessionAnchor(anchor: string): void {
+  try {
+    localStorage.setItem(STORAGE_KEYS.SESSION_ANCHOR, anchor);
+    broadcastStateChange();
+  } catch {
+    // ignore
+  }
+}
+
+export function loadResumeCue(): string {
+  try {
+    return localStorage.getItem(STORAGE_KEYS.RESUME_CUE) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+export function saveResumeCue(cue: string): void {
+  try {
+    localStorage.setItem(STORAGE_KEYS.RESUME_CUE, cue);
     broadcastStateChange();
   } catch {
     // ignore
@@ -284,5 +331,73 @@ export function saveSessions(sessions: SessionRecord[]): void {
     broadcastStateChange();
   } catch {
     // ignore
+  }
+}
+
+export interface BackupImportResult {
+  theme?: ThemeMode;
+  clockFormat?: ClockFormat;
+  settings?: PomodoroSettings;
+  sessions?: SessionRecord[];
+  xpState?: XpState;
+}
+
+export function parseBackupJson(rawText: string): BackupImportResult | null {
+  try {
+    const parsed = JSON.parse(rawText) as {
+      theme?: unknown;
+      clockFormat?: unknown;
+      settings?: Partial<PomodoroSettings>;
+      sessions?: unknown;
+      xpState?: Partial<XpState>;
+    };
+    if (!parsed || typeof parsed !== 'object') return null;
+
+    const result: BackupImportResult = {};
+    if (parsed.theme === 'light' || parsed.theme === 'dark' || parsed.theme === 'eink') {
+      result.theme = parsed.theme;
+    }
+    if (
+      typeof parsed.clockFormat === 'string' &&
+      (VALID_CLOCK_FORMATS as string[]).includes(parsed.clockFormat)
+    ) {
+      result.clockFormat = parsed.clockFormat as ClockFormat;
+    }
+    if (parsed.settings && typeof parsed.settings === 'object') {
+      result.settings = {
+        ...DEFAULT_SETTINGS,
+        ...parsed.settings,
+        presenceIntervalMinutes: clampPresenceMinutes(
+          Number(parsed.settings.presenceIntervalMinutes ?? DEFAULT_SETTINGS.presenceIntervalMinutes),
+        ),
+      };
+    }
+    if (Array.isArray(parsed.sessions)) {
+      result.sessions = parsed.sessions.filter(
+        (s): s is SessionRecord =>
+          Boolean(s) &&
+          typeof s === 'object' &&
+          typeof (s as SessionRecord).id === 'string' &&
+          ((s as SessionRecord).type === 'focus' || (s as SessionRecord).type === 'break') &&
+          typeof (s as SessionRecord).durationSeconds === 'number' &&
+          typeof (s as SessionRecord).completedAt === 'string',
+      );
+    }
+    if (
+      parsed.xpState &&
+      typeof parsed.xpState.totalXp === 'number' &&
+      typeof parsed.xpState.carryFocusSeconds === 'number'
+    ) {
+      result.xpState = {
+        totalXp: Math.max(0, parsed.xpState.totalXp),
+        carryFocusSeconds: Math.max(0, parsed.xpState.carryFocusSeconds % XP_INTERVAL_SECONDS),
+        shieldedDayKeys: Array.isArray(parsed.xpState.shieldedDayKeys)
+          ? parsed.xpState.shieldedDayKeys
+          : [],
+      };
+    }
+    return result;
+  } catch {
+    return null;
   }
 }

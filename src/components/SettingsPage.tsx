@@ -7,10 +7,11 @@ import {
   Plus,
   RotateCcw,
   Square,
+  Upload,
   Volume2,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
-import { useState } from 'react';
+import { ChangeEvent, useRef, useState } from 'react';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 import {
   ADAPTIVE_LADDER_MINUTES,
@@ -45,8 +46,8 @@ interface SettingsPageProps {
   onStartIgnition: () => void;
   isAmbientPreviewing: boolean;
   onToggleAmbientPreview: () => void;
-  onPreviewXpBurst: () => void;
   onNavigate: (view: AppView) => void;
+  onImportBackup: (rawJson: string) => boolean;
   onResetAllData: () => void;
 }
 
@@ -82,13 +83,28 @@ export function SettingsPage({
   onStartIgnition,
   isAmbientPreviewing,
   onToggleAmbientPreview,
-  onPreviewXpBurst,
   onNavigate,
+  onImportBackup,
   onResetAllData,
 }: SettingsPageProps) {
   const [activeTab, setActiveTab] = useState<SettingsTab>('all');
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const [showIOSGuide, setShowIOSGuide] = useState(false);
+  const [importStatus, setImportStatus] = useState<string | null>(null);
+  const importInputRef = useRef<HTMLInputElement | null>(null);
+
+  const handleImportFile = (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const ok = onImportBackup(String(reader.result ?? ''));
+      setImportStatus(ok ? 'Backup restored' : 'Invalid JSON file');
+      window.setTimeout(() => setImportStatus(null), 3200);
+    };
+    reader.readAsText(file);
+    e.target.value = '';
+  };
 
   const updateField = <K extends keyof PomodoroSettings>(
     key: K,
@@ -226,7 +242,7 @@ export function SettingsPage({
   return (
     <div className="min-h-dvh w-full overflow-x-hidden bg-white dark:bg-black text-black dark:text-white transition-colors duration-200">
       {/* Minimal Dedicated Settings Top Bar (Back · Title · Reset) */}
-      <header className="border-b border-black/15 dark:border-white/20 pt-[env(safe-area-inset-top)]">
+      <header className="sticky top-0 z-30 bg-white/90 dark:bg-black/90 backdrop-blur-md border-b border-black/15 dark:border-white/20 pt-[env(safe-area-inset-top)]">
         <div className="max-w-5xl mx-auto px-4 sm:px-8 h-16 flex items-center justify-between gap-2 sm:gap-4">
           <button
             type="button"
@@ -318,10 +334,14 @@ export function SettingsPage({
               </div>
               <button
                 type="button"
-                onClick={() => onChangeTheme(theme === 'light' ? 'dark' : 'light')}
+                onClick={() =>
+                  onChangeTheme(
+                    theme === 'light' ? 'eink' : theme === 'eink' ? 'dark' : 'light',
+                  )
+                }
                 className={`px-3.5 py-2 text-xs font-bold rounded-lg ${bwSolidBtn}`}
               >
-                Invert Polarity ({theme === 'light' ? 'Black' : 'Light'})
+                Cycle Polarity ({theme === 'light' ? 'E-Ink' : theme === 'eink' ? 'Black' : 'Light'})
               </button>
             </div>
 
@@ -331,39 +351,55 @@ export function SettingsPage({
                   <div className="text-xs font-semibold text-black/75 dark:text-white/75 mb-2">
                     Contrast Theme
                   </div>
-                  <div className="flex flex-wrap gap-2">
+                  <div className="grid grid-cols-3 gap-2">
                     <button
                       type="button"
                       onClick={() => onChangeTheme('light')}
-                      className={`flex-1 px-3 py-2.5 text-xs rounded-lg ${bwOptionBtn(theme === 'light')}`}
+                      className={`px-3 py-2.5 text-xs rounded-lg ${bwOptionBtn(theme === 'light')}`}
                     >
-                      Light Theme
+                      Pure Light
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onChangeTheme('eink')}
+                      className={`px-3 py-2.5 text-xs rounded-lg ${bwOptionBtn(theme === 'eink')}`}
+                    >
+                      E-Ink Paper
                     </button>
                     <button
                       type="button"
                       onClick={() => onChangeTheme('dark')}
-                      className={`flex-1 px-3 py-2.5 text-xs rounded-lg ${bwOptionBtn(theme === 'dark')}`}
+                      className={`px-3 py-2.5 text-xs rounded-lg ${bwOptionBtn(theme === 'dark')}`}
                     >
-                      Black Theme
+                      True Black
                     </button>
                   </div>
                 </div>
 
                 <div>
                   <div className="text-xs font-semibold text-black/75 dark:text-white/75 mb-2">
-                    Clock Display Format
+                    Watchmaker Dial Edition
                   </div>
-                  <div className="flex flex-wrap gap-2">
-                    {(['digital', 'analogue', 'both'] as ClockFormat[]).map((fmt) => (
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                    {(
+                      [
+                        { id: 'digital', label: 'Digital' },
+                        { id: 'both', label: 'Hybrid Wave' },
+                        { id: 'analogue', label: 'Analogue' },
+                        { id: 'splitflap', label: 'Split-Flap' },
+                        { id: 'chronograph', label: 'Chronograph' },
+                        { id: 'eclipse', label: 'Eclipse' },
+                      ] as { id: ClockFormat; label: string }[]
+                    ).map((fmt) => (
                       <button
-                        key={fmt}
+                        key={fmt.id}
                         type="button"
-                        onClick={() => onChangeClockFormat(fmt)}
-                        className={`flex-1 px-3 py-2.5 text-xs rounded-lg capitalize ${bwOptionBtn(
-                          clockFormat === fmt,
+                        onClick={() => onChangeClockFormat(fmt.id)}
+                        className={`px-3 py-2.5 text-xs rounded-lg ${bwOptionBtn(
+                          clockFormat === fmt.id,
                         )}`}
                       >
-                        {fmt === 'both' ? 'Both' : fmt}
+                        {fmt.label}
                       </button>
                     ))}
                   </div>
@@ -664,7 +700,7 @@ export function SettingsPage({
               <div>
                 <h2 className="text-base font-bold">03. Focus Habits &amp; XP Mastery</h2>
                 <p className="text-xs text-black/75 dark:text-white/80 mt-0.5">
-                  +5 XP per 30m concentration · +3 XP Zero-Urge bonus · +2 XP Peak Window bonus.
+                  +5 XP per 30m concentration · +3 XP Zero-Urge · +2 XP Peak Window, shown on finish.
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2.5">
@@ -684,13 +720,6 @@ export function SettingsPage({
                 >
                   <Flame className="w-3.5 h-3.5" />
                   <span>Start 5m Ignition</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={onPreviewXpBurst}
-                  className={`px-3.5 py-2 text-xs font-bold rounded-lg ${bwSolidBtn}`}
-                >
-                  Preview +5 Bubble
                 </button>
               </div>
             </div>
@@ -722,6 +751,14 @@ export function SettingsPage({
                   desc="Display a 10s recovery window on pause to preserve deep momentum"
                   checked={settings.gracePauseEnabled}
                   onToggle={() => updateField('gracePauseEnabled', !settings.gracePauseEnabled)}
+                />
+                <ToggleRow
+                  title="3-Second Hold-to-Abandon Reset"
+                  desc="Require holding Reset for 3s mid-focus to prevent impulsive quits"
+                  checked={settings.holdToAbandonEnabled}
+                  onToggle={() =>
+                    updateField('holdToAbandonEnabled', !settings.holdToAbandonEnabled)
+                  }
                 />
               </div>
 
@@ -961,6 +998,9 @@ export function SettingsPage({
                         [
                           { id: 'rainBirds', label: 'Rain & Birds Music' },
                           { id: 'rain', label: 'Soft Rain' },
+                          { id: 'fireplace', label: 'Fireplace' },
+                          { id: 'library', label: 'Library' },
+                          { id: 'vinyl', label: 'Vinyl Crackle' },
                           { id: 'clockTick', label: 'Mild Clock Tick' },
                           { id: 'brown', label: 'Brown Noise' },
                           { id: 'gamma40', label: '40Hz Gamma' },
@@ -980,6 +1020,44 @@ export function SettingsPage({
                       ))}
                     </div>
                   </div>
+
+                  {settings.ambientNoise !== 'off' && (
+                    <div>
+                      <div className="flex items-center justify-between text-xs mb-2">
+                        <span className="font-semibold text-black/75 dark:text-white/75">
+                          Secondary Mix Layer (Optional)
+                        </span>
+                        <span className="text-[11px] font-mono-tabular text-black/60 dark:text-white/65">
+                          Subtle Blend
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {(
+                          [
+                            { id: 'off', label: 'None' },
+                            { id: 'clockTick', label: '+ Clock Tick' },
+                            { id: 'rain', label: '+ Rain' },
+                            { id: 'fireplace', label: '+ Fireplace' },
+                            { id: 'vinyl', label: '+ Vinyl' },
+                            { id: 'gamma40', label: '+ 40Hz' },
+                          ] as { id: AmbientNoiseMode; label: string }[]
+                        )
+                          .filter((item) => item.id !== settings.ambientNoise)
+                          .map((layer) => (
+                            <button
+                              key={layer.id}
+                              type="button"
+                              onClick={() => updateField('ambientLayer2', layer.id)}
+                              className={`px-2.5 py-1.5 text-[11px] rounded-lg ${bwOptionBtn(
+                                settings.ambientLayer2 === layer.id,
+                              )}`}
+                            >
+                              {layer.label}
+                            </button>
+                          ))}
+                      </div>
+                    </div>
+                  )}
 
                   <div>
                     <div className="flex items-center justify-between text-xs mb-2">
@@ -1004,9 +1082,16 @@ export function SettingsPage({
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-xs font-semibold">Local Session Data</span>
                     <span className="text-xs font-mono-tabular text-black/75 dark:text-white/80">
-                      {sessions.length} sessions stored
+                      {importStatus ?? `${sessions.length} sessions stored`}
                     </span>
                   </div>
+                  <input
+                    ref={importInputRef}
+                    type="file"
+                    accept=".json,application/json"
+                    onChange={handleImportFile}
+                    className="hidden"
+                  />
                   <div className="flex flex-wrap gap-2">
                     {!isInstalled && (isInstallable || isIOS) && (
                       <button
@@ -1030,6 +1115,14 @@ export function SettingsPage({
                       className={`flex-auto px-3 py-2 text-xs font-bold rounded-lg ${bwSolidBtn}`}
                     >
                       Export JSON
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => importInputRef.current?.click()}
+                      className={`flex-auto inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-bold rounded-lg ${bwSolidBtn}`}
+                    >
+                      <Upload className="w-3.5 h-3.5" />
+                      <span>Import JSON</span>
                     </button>
                     <button
                       type="button"

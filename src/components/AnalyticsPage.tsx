@@ -39,6 +39,7 @@ interface AnalyticsPageProps {
 }
 
 type AnalyticsRange = 'daily' | 'weekly' | 'monthly';
+type ChartViewMode = 'both' | 'bar' | 'line';
 type LedgerFilter = 'all' | 'focus' | 'break' | 'countdown' | 'countup';
 
 interface ChartBucket {
@@ -123,6 +124,7 @@ export function AnalyticsPage({
   onClearHistory,
 }: AnalyticsPageProps) {
   const [range, setRange] = useState<AnalyticsRange>('weekly');
+  const [chartViewMode, setChartViewMode] = useState<ChartViewMode>('both');
   const [offset, setOffset] = useState(0);
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
   const [hoveredPolarHour, setHoveredPolarHour] = useState<number | null>(null);
@@ -130,6 +132,13 @@ export function AnalyticsPage({
   const [showAllLedger, setShowAllLedger] = useState(false);
   const [debriefCopied, setDebriefCopied] = useState(false);
   const [cardShareStatus, setCardShareStatus] = useState<string | null>(null);
+  const [mosaicView, setMosaicView] = useState<'28d' | '365d'>('365d');
+  const [inspectedMosaicDay, setInspectedMosaicDay] = useState<{
+    key: string;
+    label: string;
+    minutes: number;
+    shielded: boolean;
+  } | null>(null);
 
   const [showAddStudied, setShowAddStudied] = useState(false);
   const [studiedMinutes, setStudiedMinutes] = useState(45);
@@ -575,6 +584,57 @@ export function AnalyticsPage({
       };
     });
 
+    const mosaic365Days = Array.from({ length: 364 }, (_, idx) => {
+      const d = new Date(today);
+      d.setDate(today.getDate() - (363 - idx));
+      const key = toDayKey(d);
+      const mins = dailyFocusMap.get(key) || 0;
+      return {
+        key,
+        label: d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }),
+        minutes: mins,
+        shielded: shieldedSet.has(key),
+      };
+    });
+
+    let sum7d = 0;
+    let sum30d = 0;
+    for (let i = 0; i < 30; i++) {
+      const d = new Date(today);
+      d.setDate(today.getDate() - i);
+      const mins = dailyFocusMap.get(toDayKey(d)) || 0;
+      sum30d += mins;
+      if (i < 7) sum7d += mins;
+    }
+    const avg7dMin = sum7d / 7;
+    const avg30dMin = sum30d / 30;
+    const momentumPct =
+      avg30dMin > 0
+        ? Math.round(((avg7dMin - avg30dMin) / avg30dMin) * 100)
+        : avg7dMin > 0
+          ? 100
+          : 0;
+
+    const totalLifetimeHours =
+      sessions
+        .filter((s) => s.type === 'focus')
+        .reduce((acc, s) => acc + s.durationSeconds, 0) / 3600;
+    const zeroUrgeBlocks = sessions.filter(
+      (s) => s.type === 'focus' && s.source !== 'manual' && (s.distractions ?? 0) === 0 && s.durationSeconds >= 1200,
+    ).length;
+    const dawnBlocks = sessions.filter((s) => {
+      if (s.type !== 'focus' || s.source === 'manual') return false;
+      const h = new Date(s.completedAt).getHours();
+      return h >= 4 && h < 8;
+    }).length;
+
+    const last14Start = startOfDay(today);
+    last14Start.setDate(last14Start.getDate() - 13);
+    const xpLast14 = sessions
+      .filter((s) => s.type === 'focus' && new Date(s.completedAt).getTime() >= last14Start.getTime())
+      .reduce((acc, s) => acc + (s.xpEarned ?? Math.floor(s.durationSeconds / 1800) * 5), 0);
+    const dailyXpPace = xpLast14 / 14;
+
     const rhythmTargetDate =
       range === 'daily'
         ? (() => {
@@ -647,6 +707,14 @@ export function AnalyticsPage({
       todayVsYesterdayPct,
       goalProgressPct,
       heatmapDays,
+      mosaic365Days,
+      avg7dMin,
+      avg30dMin,
+      momentumPct,
+      totalLifetimeHours,
+      zeroUrgeBlocks,
+      dawnBlocks,
+      dailyXpPace,
       rhythmDateLabel: formatDateLabel(rhythmTargetDate),
       rhythmSegments,
     };
@@ -716,9 +784,14 @@ export function AnalyticsPage({
       if (!ctx) return;
 
       const dark = theme === 'dark';
-      const bg = dark ? '#000000' : '#ffffff';
-      const fg = dark ? '#ffffff' : '#000000';
-      const muted = dark ? 'rgba(255,255,255,0.68)' : 'rgba(0,0,0,0.68)';
+      const eink = theme === 'eink';
+      const bg = dark ? '#000000' : eink ? '#f2efe8' : '#ffffff';
+      const fg = dark ? '#ffffff' : eink ? '#161614' : '#000000';
+      const muted = dark
+        ? 'rgba(255,255,255,0.68)'
+        : eink
+          ? 'rgba(22,22,20,0.68)'
+          : 'rgba(0,0,0,0.68)';
 
       ctx.fillStyle = bg;
       ctx.fillRect(0, 0, canvas.width, canvas.height);
@@ -926,28 +999,46 @@ export function AnalyticsPage({
 
   const svgWidth = Math.max(300, chartContainerWidth);
   const isNarrowChart = svgWidth < 540;
-  const svgHeight = isNarrowChart ? 360 : 450;
+  const barSvgHeight =
+    chartViewMode === 'both'
+      ? isNarrowChart
+        ? 270
+        : 320
+      : isNarrowChart
+        ? 340
+        : 410;
+  const lineSvgHeight =
+    chartViewMode === 'both'
+      ? isNarrowChart
+        ? 220
+        : 260
+      : isNarrowChart
+        ? 320
+        : 390;
   const padLeft = isNarrowChart ? 42 : 50;
-  const padRight = 10;
-  const padTop = 58;
-  const padBottom = range === 'weekly' && !isNarrowChart ? 48 : 40;
+  const padRight = 14;
+  const padTop = 44;
+  const padBottom = range === 'weekly' && !isNarrowChart ? 46 : 36;
   const plotW = svgWidth - padLeft - padRight;
-  const plotH = svgHeight - padTop - padBottom;
+  const barPlotH = barSvgHeight - padTop - padBottom;
+  const linePadTop = 34;
+  const linePadBottom = range === 'weekly' && !isNarrowChart ? 42 : 34;
+  const linePlotH = lineSvgHeight - linePadTop - linePadBottom;
   const slotW = plotW / buckets.length;
   const hasAnyBreaks = deepMetrics.breakMinutes > 0;
 
   const focusBarW = hasAnyBreaks
     ? range === 'monthly'
       ? Math.max(5, Math.floor(slotW * 0.5))
-      : Math.min(64, Math.max(16, Math.floor(slotW * 0.54)))
+      : Math.min(60, Math.max(16, Math.floor(slotW * 0.54)))
     : range === 'monthly'
       ? Math.max(7, Math.floor(slotW * 0.78))
-      : Math.min(92, Math.max(22, Math.floor(slotW * 0.74)));
+      : Math.min(84, Math.max(22, Math.floor(slotW * 0.7)));
 
   const breakBarW = hasAnyBreaks
     ? range === 'monthly'
       ? Math.max(3, Math.floor(slotW * 0.28))
-      : Math.min(34, Math.max(10, Math.floor(slotW * 0.28)))
+      : Math.min(32, Math.max(10, Math.floor(slotW * 0.28)))
     : 0;
 
   const barGap = hasAnyBreaks ? (range === 'monthly' ? 1.5 : Math.max(4, Math.round(slotW * 0.06))) : 0;
@@ -985,12 +1076,14 @@ export function AnalyticsPage({
   }, [buckets]);
 
   const isDark = theme === 'dark';
-  const inkColor = isDark ? '#ffffff' : '#000000';
-  const invertedInk = isDark ? '#000000' : '#ffffff';
-  const gridColor = isDark ? 'rgba(255,255,255,0.22)' : 'rgba(0,0,0,0.18)';
-  const subtleInk = isDark ? 'rgba(255,255,255,0.78)' : 'rgba(0,0,0,0.75)';
+  const isEink = theme === 'eink';
+  const inkColor = isDark ? '#ffffff' : isEink ? '#161614' : '#000000';
+  const invertedInk = isDark ? '#000000' : isEink ? '#f2efe8' : '#ffffff';
+  const gridColor = isDark ? 'rgba(255,255,255,0.14)' : 'rgba(0,0,0,0.12)';
+  const subtleInk = isDark ? 'rgba(255,255,255,0.75)' : 'rgba(0,0,0,0.72)';
   const hatchPatternId = isDark ? 'break-hatch-page-dark' : 'break-hatch-page-light';
   const manualPatternId = isDark ? 'manual-stripe-page-dark' : 'manual-stripe-page-light';
+  const lineAreaGradId = isDark ? 'line-area-grad-dark' : 'line-area-grad-light';
 
   const getFocusBarX = (idx: number) => {
     const centerX = padLeft + idx * slotW + slotW / 2;
@@ -999,24 +1092,60 @@ export function AnalyticsPage({
     return centerX - groupW / 2;
   };
 
-  const trendPathD = useMemo(() => {
-    const pts = buckets.map((b, idx) => {
-      const centerX = padLeft + idx * slotW + slotW / 2;
-      const focusX = hasAnyBreaks
-        ? centerX - (focusBarW + barGap + breakBarW) / 2
-        : centerX - focusBarW / 2;
-      const focusCenterX = focusX + focusBarW / 2;
-      const focusH = (b.focusMinutes / chartMax) * plotH;
-      const y = focusH > 0 ? padTop + plotH - Math.max(8, focusH) : padTop + plotH;
-      return `${idx === 0 ? 'M' : 'L'}${focusCenterX.toFixed(1)},${y.toFixed(1)}`;
+  // Smooth Catmull-Rom Cubic Bezier curves for the dedicated animated Line Graph
+  const { focusLinePts, focusLinePath, focusAreaPath, breakLinePath } = useMemo(() => {
+    const baseY = linePadTop + linePlotH;
+    const buildSmoothCurve = (pts: { x: number; y: number }[]): string => {
+      if (pts.length === 0) return '';
+      if (pts.length === 1) return `M${pts[0].x.toFixed(1)},${pts[0].y.toFixed(1)}`;
+      let d = `M${pts[0].x.toFixed(1)},${pts[0].y.toFixed(1)}`;
+      for (let i = 0; i < pts.length - 1; i++) {
+        const p0 = pts[Math.max(0, i - 1)];
+        const p1 = pts[i];
+        const p2 = pts[i + 1];
+        const p3 = pts[Math.min(pts.length - 1, i + 2)];
+        const c1x = p1.x + (p2.x - p0.x) / 6;
+        const c1y = Math.max(linePadTop, Math.min(baseY, p1.y + (p2.y - p0.y) / 6));
+        const c2x = p2.x - (p3.x - p1.x) / 6;
+        const c2y = Math.max(linePadTop, Math.min(baseY, p2.y - (p3.y - p1.y) / 6));
+        d += ` C${c1x.toFixed(1)},${c1y.toFixed(1)} ${c2x.toFixed(1)},${c2y.toFixed(1)} ${p2.x.toFixed(1)},${p2.y.toFixed(1)}`;
+      }
+      return d;
+    };
+
+    const fPts = buckets.map((b, idx) => {
+      const x = padLeft + idx * slotW + slotW / 2;
+      const h = (b.focusMinutes / chartMax) * linePlotH;
+      const y = b.focusMinutes > 0 ? baseY - Math.max(6, h) : baseY;
+      return { x, y, minutes: b.focusMinutes };
     });
-    return pts.join(' ');
-  }, [barGap, breakBarW, buckets, chartMax, focusBarW, hasAnyBreaks, padLeft, padTop, plotH, slotW]);
+
+    const bPts = buckets.map((b, idx) => {
+      const x = padLeft + idx * slotW + slotW / 2;
+      const h = (b.breakMinutes / chartMax) * linePlotH;
+      const y = b.breakMinutes > 0 ? baseY - Math.max(4, h) : baseY;
+      return { x, y, minutes: b.breakMinutes };
+    });
+
+    const fLine = buildSmoothCurve(fPts);
+    const fArea =
+      fPts.length > 0
+        ? `${fLine} L${fPts[fPts.length - 1].x.toFixed(1)},${baseY.toFixed(1)} L${fPts[0].x.toFixed(1)},${baseY.toFixed(1)} Z`
+        : '';
+    const bLine = buildSmoothCurve(bPts);
+
+    return {
+      focusLinePts: fPts,
+      focusLinePath: fLine,
+      focusAreaPath: fArea,
+      breakLinePath: bLine,
+    };
+  }, [buckets, chartMax, linePadTop, linePlotH, padLeft, slotW]);
 
   return (
-    <div className="min-h-dvh w-full overflow-x-hidden bg-white dark:bg-black text-black dark:text-white transition-colors duration-200">
-      {/* Clean High-Contrast 3-Zone Header */}
-      <header className="border-b-2 border-black dark:border-white pt-[env(safe-area-inset-top)]">
+    <div className="min-h-dvh w-full overflow-x-hidden bg-white dark:bg-black text-black dark:text-white transition-colors duration-300">
+      {/* Clean Sticky Blurred 3-Zone Header */}
+      <header className="sticky top-0 z-30 bg-white/90 dark:bg-black/90 backdrop-blur-md border-b border-black/15 dark:border-white/20 pt-[env(safe-area-inset-top)]">
         <div className="max-w-6xl mx-auto px-4 sm:px-8 h-16 flex items-center justify-between gap-2 sm:gap-4">
           <button
             type="button"
@@ -1148,57 +1277,86 @@ export function AnalyticsPage({
           </div>
         </div>
 
-        {/* 1. MAIN HERO VISUALIZATION: Full-Width Animated Bar Chart with Hours+Min Readouts & % Badges */}
+        {/* 1. MAIN HERO VISUALIZATION: Clean Bar Graph + Smooth Animated Line Graph */}
         <motion.section
-          initial={{ opacity: 0, y: 12 }}
+          initial={{ opacity: 0, y: 14 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.35, ease: [0.16, 1, 0.3, 1] }}
-          className="min-w-0 rounded-2xl border-2 border-black dark:border-white bg-white dark:bg-black p-4 sm:p-6 space-y-4 shadow-[0_18px_48px_rgba(0,0,0,0.06)] dark:shadow-[0_18px_48px_rgba(255,255,255,0.05)]"
+          transition={{ duration: 0.36, ease: [0.22, 1, 0.36, 1] }}
+          className="min-w-0 rounded-2xl border border-black/20 dark:border-white/25 bg-white dark:bg-black p-4 sm:p-6 space-y-5 shadow-[0_14px_40px_rgba(0,0,0,0.05)] dark:shadow-[0_14px_40px_rgba(255,255,255,0.04)]"
         >
-          <div className="flex flex-wrap items-start justify-between gap-3.5">
+          <div className="flex flex-wrap items-start justify-between gap-4">
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2.5">
                 <h2 className="text-lg sm:text-xl font-extrabold tracking-tight">
-                  Studied Time vs. Break Sessions
+                  Studied Time Overview
                 </h2>
                 {periodDeltaPct !== null && (
-                  <span
-                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold font-mono-tabular border-2 border-black dark:border-white ${
-                      periodDeltaPct >= 0
-                        ? 'bg-black text-white dark:bg-white dark:text-black'
-                        : 'bg-white text-black dark:bg-black dark:text-white'
-                    }`}
-                  >
-                    <span>
-                      {periodDeltaPct > 0
-                        ? `▲ +${periodDeltaPct}%`
-                        : periodDeltaPct < 0
-                          ? `▼ ${periodDeltaPct}%`
-                          : '— 0%'}
-                    </span>
-                    <span className="opacity-75 font-sans font-semibold">
-                      vs prev {range === 'daily' ? 'day' : range === 'weekly' ? 'week' : '30d'}
-                    </span>
+                  <span className="text-xs sm:text-sm font-bold font-mono-tabular text-black/80 dark:text-white/85">
+                    ·{' '}
+                    {periodDeltaPct > 0
+                      ? `▲ +${periodDeltaPct}%`
+                      : periodDeltaPct < 0
+                        ? `▼ ${periodDeltaPct}%`
+                        : '0%'}{' '}
+                    vs prev {range === 'daily' ? 'day' : range === 'weekly' ? 'week' : '30d'}
                   </span>
                 )}
               </div>
-              <p className="text-xs sm:text-sm text-black/75 dark:text-white/80 mt-1">
+              <p className="text-xs sm:text-sm text-black/70 dark:text-white/75 mt-1">
                 {range === 'daily'
-                  ? 'Fresh daily time by 2-hour slots · Counts in hours above 60m'
+                  ? 'Fresh daily measurement across 2-hour slots'
                   : range === 'weekly'
-                    ? 'Monday through Sunday combined studied total · ▲/▼ % day-over-day'
-                    : '30-day rolling combined volume · Tap or hover any bar for % delta'}
+                    ? 'Monday through Sunday studied volume & focus momentum'
+                    : '30-day rolling studied volume & trend curve'}
               </p>
             </div>
 
-            <div className="flex flex-wrap items-center gap-3">
+            <div className="flex flex-wrap items-center gap-2.5">
+              {/* Segmented Chart View Mode: Both | Bar | Line */}
+              <div
+                className="inline-flex p-1 rounded-xl border border-black/25 dark:border-white/30 bg-black/[0.03] dark:bg-white/[0.05]"
+                role="group"
+                aria-label="Chart visualization style"
+              >
+                {(
+                  [
+                    { id: 'both', label: 'Both' },
+                    { id: 'bar', label: 'Bar' },
+                    { id: 'line', label: 'Line' },
+                  ] as { id: ChartViewMode; label: string }[]
+                ).map((m) => {
+                  const active = chartViewMode === m.id;
+                  return (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => setChartViewMode(m.id)}
+                      className={`relative px-3 py-1 text-xs font-bold rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                        active
+                          ? 'text-white dark:text-black'
+                          : 'text-black/75 dark:text-white/80 hover:text-black dark:hover:text-white'
+                      }`}
+                    >
+                      {active && (
+                        <motion.span
+                          layoutId="analytics-chart-view-pill"
+                          transition={{ type: 'spring', stiffness: 460, damping: 34 }}
+                          className="absolute inset-0 rounded-lg bg-black dark:bg-white"
+                        />
+                      )}
+                      <span className="relative z-10">{m.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
               {onAddStudiedSession && (
                 <motion.button
                   type="button"
                   whileHover={{ scale: 1.03 }}
                   whileTap={{ scale: 0.96 }}
                   onClick={() => setShowAddStudied((prev) => !prev)}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-lg ${
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-xl ${
                     showAddStudied ? bwOptionBtn(false) : bwSolidBtn
                   }`}
                 >
@@ -1206,40 +1364,41 @@ export function AnalyticsPage({
                   <span>{showAddStudied ? 'Close Form' : 'Add Studied Time'}</span>
                 </motion.button>
               )}
-
-              <div className="flex flex-wrap items-center gap-3 text-xs font-semibold">
-                <div className="flex items-center gap-1.5">
-                  <span className="inline-block w-3.5 h-3.5 bg-black dark:bg-white border border-black dark:border-white rounded-[3px]" />
-                  <span>Measured ({formatDurationMinutes(deepMetrics.measuredFocusMinutes)})</span>
-                </div>
-                <div className="flex items-center gap-1.5">
-                  <span
-                    className="inline-block w-3.5 h-3.5 border-2 border-black dark:border-white rounded-[3px]"
-                    style={{
-                      backgroundImage: isDark
-                        ? 'repeating-linear-gradient(0deg, #ffffff, #ffffff 2px, transparent 2px, transparent 5px)'
-                        : 'repeating-linear-gradient(0deg, #000000, #000000 2px, transparent 2px, transparent 5px)',
-                    }}
-                  />
-                  <span>Added ({formatDurationMinutes(deepMetrics.manualFocusMinutes)})</span>
-                </div>
-                {hasAnyBreaks && (
-                  <div className="flex items-center gap-1.5">
-                    <span
-                      className="inline-block w-3.5 h-3.5 border-2 border-black dark:border-white rounded-[3px]"
-                      style={{
-                        backgroundImage: isDark
-                          ? 'repeating-linear-gradient(-45deg, #ffffff, #ffffff 1.5px, transparent 1.5px, transparent 4.5px)'
-                          : 'repeating-linear-gradient(-45deg, #000000, #000000 1.5px, transparent 1.5px, transparent 4.5px)',
-                      }}
-                    />
-                    <span>Breaks ({formatDurationMinutes(deepMetrics.breakMinutes)})</span>
-                  </div>
-                )}
-              </div>
             </div>
           </div>
 
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-1 text-xs font-semibold text-black/80 dark:text-white/85">
+            <div className="flex flex-wrap items-center gap-4">
+              <div className="flex items-center gap-1.5">
+                <span className="inline-block w-3 h-3 bg-black dark:bg-white rounded-[3px]" />
+                <span>Measured ({formatDurationMinutes(deepMetrics.measuredFocusMinutes)})</span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <span
+                  className="inline-block w-3 h-3 border border-black dark:border-white rounded-[3px]"
+                  style={{
+                    backgroundImage: isDark
+                      ? 'repeating-linear-gradient(0deg, #ffffff, #ffffff 1.5px, transparent 1.5px, transparent 4px)'
+                      : 'repeating-linear-gradient(0deg, #000000, #000000 1.5px, transparent 1.5px, transparent 4px)',
+                  }}
+                />
+                <span>Added ({formatDurationMinutes(deepMetrics.manualFocusMinutes)})</span>
+              </div>
+              {hasAnyBreaks && (
+                <div className="flex items-center gap-1.5">
+                  <span
+                    className="inline-block w-3 h-3 border border-black dark:border-white rounded-[3px]"
+                    style={{
+                      backgroundImage: isDark
+                        ? 'repeating-linear-gradient(-45deg, #ffffff, #ffffff 1.5px, transparent 1.5px, transparent 4px)'
+                        : 'repeating-linear-gradient(-45deg, #000000, #000000 1.5px, transparent 1.5px, transparent 4px)',
+                    }}
+                  />
+                  <span>Breaks ({formatDurationMinutes(deepMetrics.breakMinutes)})</span>
+                </div>
+              )}
+            </div>
+          </div>
           <AnimatePresence>
             {studiedFeedback && (
               <motion.div
@@ -1386,411 +1545,600 @@ export function AnalyticsPage({
             )}
           </AnimatePresence>
 
-          <div ref={chartContainerRef} className="relative w-full">
-            <svg
-              viewBox={`0 0 ${svgWidth} ${svgHeight}`}
-              className="block w-full h-auto"
-              role="img"
-              aria-label="Main bar chart comparing studied time and break sessions with percentage change badges"
-            >
-              <defs>
-                <pattern
-                  id={hatchPatternId}
-                  width="6"
-                  height="6"
-                  patternUnits="userSpaceOnUse"
-                  patternTransform="rotate(45)"
+          <div ref={chartContainerRef} className="relative w-full space-y-5">
+            {/* A. BAR CHART */}
+            <AnimatePresence initial={false}>
+              {(chartViewMode === 'both' || chartViewMode === 'bar') && (
+                <motion.div
+                  key="bar-chart-panel"
+                  initial={{ opacity: 0, y: 10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -8 }}
+                  transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
                 >
-                  <line
-                    x1="0"
-                    y1="0"
-                    x2="0"
-                    y2="6"
-                    stroke={inkColor}
-                    strokeWidth="2.2"
-                  />
-                </pattern>
-                <pattern
-                  id={manualPatternId}
-                  width="6"
-                  height="6"
-                  patternUnits="userSpaceOnUse"
-                >
-                  <rect width="6" height="6" fill={invertedInk} />
-                  <line
-                    x1="0"
-                    y1="2"
-                    x2="6"
-                    y2="2"
-                    stroke={inkColor}
-                    strokeWidth="2.4"
-                  />
-                </pattern>
-              </defs>
-
-              {/* Horizontal Gridlines & Y-Axis (Counts in Hours when >= 60m) */}
-              {yTicks.map((val) => {
-                const y = padTop + plotH - (val / chartMax) * plotH;
-                return (
-                  <g key={val}>
-                    <line
-                      x1={padLeft}
-                      y1={y}
-                      x2={svgWidth - padRight}
-                      y2={y}
-                      stroke={val === 0 ? inkColor : gridColor}
-                      strokeWidth={val === 0 ? 2.2 : 1}
-                      strokeDasharray={val === 0 ? undefined : '3 5'}
-                    />
-                    <text
-                      x={padLeft - 7}
-                      y={y + 4}
-                      textAnchor="end"
-                      fill={subtleInk}
-                      fontSize={isNarrowChart ? '11' : '12'}
-                      fontWeight="700"
-                      fontFamily="var(--font-mono)"
-                    >
-                      {formatAxisTick(val)}
-                    </text>
-                  </g>
-                );
-              })}
-
-              {/* Animated Trajectory Line connecting Studied Bar Crowns */}
-              {deepMetrics.focusMinutes > 0 && (
-                <motion.path
-                  key={`trend-${range}-${offset}`}
-                  d={trendPathD}
-                  fill="none"
-                  stroke={inkColor}
-                  strokeWidth="1.85"
-                  strokeDasharray="4 4"
-                  initial={{ pathLength: 0, strokeOpacity: 0 }}
-                  animate={{ pathLength: 1, strokeOpacity: 0.3 }}
-                  transition={{ duration: 0.75, ease: [0.16, 1, 0.3, 1] }}
-                />
-              )}
-
-              {buckets.map((bucket, idx) => {
-                const centerX = padLeft + idx * slotW + slotW / 2;
-                const focusH = (bucket.focusMinutes / chartMax) * plotH;
-                const breakH = (bucket.breakMinutes / chartMax) * plotH;
-                const focusX = getFocusBarX(idx);
-                const breakX = focusX + focusBarW + barGap;
-                const baseY = padTop + plotH;
-                const isHovered = hoveredIndex === idx;
-
-                const renderedFocusH = focusH > 0 ? Math.max(12, focusH) : 0;
-                const renderedBreakH = breakH > 0 ? Math.max(10, breakH) : 0;
-                const focusBarY = focusH > 0 ? baseY - renderedFocusH : baseY;
-
-                const measuredRatio =
-                  bucket.focusMinutes > 0 ? bucket.measuredMinutes / bucket.focusMinutes : 1;
-                const measuredPartH =
-                  bucket.measuredMinutes > 0
-                    ? bucket.manualMinutes > 0
-                      ? Math.max(4, Math.round(renderedFocusH * measuredRatio))
-                      : renderedFocusH
-                    : 0;
-                const manualPartH = Math.max(0, renderedFocusH - measuredPartH);
-                const manualBarY = focusBarY;
-                const measuredBarY = baseY - measuredPartH;
-
-                const durationStr = formatDurationMinutes(bucket.focusMinutes);
-                const showInsideMeasured =
-                  range !== 'monthly' &&
-                  bucket.focusMinutes >= 1 &&
-                  measuredPartH >= 28 &&
-                  focusBarW >= (durationStr.length > 3 ? 42 : 30);
-                const showInsideManualPill =
-                  range !== 'monthly' &&
-                  bucket.focusMinutes >= 1 &&
-                  !showInsideMeasured &&
-                  measuredPartH < 28 &&
-                  manualPartH >= 30 &&
-                  focusBarW >= 40;
-                const showAboveBarLabel =
-                  range !== 'monthly' &&
-                  bucket.focusMinutes >= 1 &&
-                  !showInsideMeasured &&
-                  !showInsideManualPill;
-
-                const delta = bucketDeltas[idx];
-                const showDeltaInsideGraph =
-                  delta !== null &&
-                  (range !== 'monthly' || isHovered || idx === peakBucketIdx);
-
-                const isPositive = (delta ?? 0) > 0;
-                const isNegative = (delta ?? 0) < 0;
-                const deltaText =
-                  delta === null
-                    ? ''
-                    : isPositive
-                      ? `▲ +${delta}%`
-                      : isNegative
-                        ? `▼ ${delta}%`
-                        : '0%';
-
-                const badgeWidth = Math.max(isNarrowChart ? 42 : 50, deltaText.length * 6.8 + 12);
-                const badgeHeight = 22;
-                const breakBarY = breakH > 0 ? baseY - renderedBreakH : baseY;
-                const anchorTopY = focusH > 0 ? focusBarY : breakBarY;
-                const badgeCenterX = focusH > 0 ? focusX + focusBarW / 2 : centerX;
-                const clampedBadgeX = Math.max(
-                  padLeft + badgeWidth / 2,
-                  Math.min(svgWidth - padRight - badgeWidth / 2, badgeCenterX),
-                );
-                const badgeOffset = showAboveBarLabel ? 24 : 10;
-                const badgeBottomY = Math.max(padTop - 8, anchorTopY - badgeOffset);
-                const badgeTopY = badgeBottomY - badgeHeight;
-
-                const barOpacity = hoveredIndex === null || isHovered ? 1 : 0.58;
-                const barRadius = range === 'monthly' ? 2 : 5;
-                const barAnimDelay = Math.min(idx * 0.035, 0.28);
-
-                return (
-                  <g
-                    key={`${range}-${offset}-${bucket.key}`}
-                    onMouseEnter={() => setHoveredIndex(idx)}
-                    onMouseLeave={() => setHoveredIndex(null)}
-                    onClick={() => setHoveredIndex(hoveredIndex === idx ? null : idx)}
-                    className="cursor-pointer"
+                  {chartViewMode === 'both' && (
+                    <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-black/60 dark:text-white/65 mb-1">
+                      <span>Bar Volume</span>
+                      <span className="font-mono-tabular">
+                        {formatDurationMinutes(deepMetrics.focusMinutes)} total
+                      </span>
+                    </div>
+                  )}
+                  <svg
+                    viewBox={`0 0 ${svgWidth} ${barSvgHeight}`}
+                    className="block w-full h-auto"
+                    role="img"
+                    aria-label="Bar chart of studied time and break sessions"
                   >
-                    {/* Subtle Full-Height Column Slot Guide */}
-                    <rect
-                      x={padLeft + idx * slotW + 2}
-                      y={padTop}
-                      width={Math.max(4, slotW - 4)}
-                      height={plotH}
-                      rx="6"
-                      fill={inkColor}
-                      fillOpacity={isHovered ? 0.08 : range !== 'monthly' ? 0.035 : 0}
-                    />
-
-                    {/* Animated Solid Measured Focus Segment (Bottom) */}
-                    {measuredPartH > 0 && (
-                      <motion.rect
-                        x={focusX}
-                        width={focusBarW}
-                        rx={manualPartH > 0 ? 0 : barRadius}
-                        fill={inkColor}
-                        fillOpacity={barOpacity}
-                        initial={{ y: baseY, height: 0 }}
-                        animate={{ y: measuredBarY, height: measuredPartH }}
-                        transition={{ duration: 0.52, delay: barAnimDelay, ease: [0.16, 1, 0.3, 1] }}
-                      />
-                    )}
-
-                    {/* Animated Added Studied Time Segment (Stacked Top) */}
-                    {manualPartH > 0 && (
-                      <motion.rect
-                        x={focusX}
-                        width={focusBarW}
-                        rx={barRadius}
-                        fill={`url(#${manualPatternId})`}
-                        fillOpacity={barOpacity}
-                        stroke={inkColor}
-                        strokeWidth={range === 'monthly' ? 1.2 : 2}
-                        initial={{ y: baseY, height: 0 }}
-                        animate={{ y: manualBarY, height: manualPartH }}
-                        transition={{
-                          duration: 0.52,
-                          delay: barAnimDelay + 0.05,
-                          ease: [0.16, 1, 0.3, 1],
-                        }}
-                      />
-                    )}
-
-                    {/* Divider line when Measured + Added stack in the same bar */}
-                    {measuredPartH > 0 && manualPartH > 0 && (
-                      <line
-                        x1={focusX}
-                        y1={measuredBarY}
-                        x2={focusX + focusBarW}
-                        y2={measuredBarY}
-                        stroke={inkColor}
-                        strokeWidth="2"
-                      />
-                    )}
-
-                    {/* Bold Duration Readout Inside Tall Measured Bars (Hours if >60m) */}
-                    {showInsideMeasured && (
-                      <text
-                        x={focusX + focusBarW / 2}
-                        y={measuredBarY + 18}
-                        textAnchor="middle"
-                        fill={invertedInk}
-                        fontSize={isNarrowChart ? '10.5' : '12'}
-                        fontWeight="800"
-                        fontFamily="var(--font-mono)"
+                    <defs>
+                      <pattern
+                        id={hatchPatternId}
+                        width="6"
+                        height="6"
+                        patternUnits="userSpaceOnUse"
+                        patternTransform="rotate(45)"
                       >
-                        {durationStr}
-                      </text>
-                    )}
-
-                    {/* Inverted Duration Pill Inside Tall Manual-Only Bars */}
-                    {showInsideManualPill && (
-                      <g>
-                        <rect
-                          x={focusX + focusBarW / 2 - Math.min(focusBarW / 2 - 2, 22)}
-                          y={manualBarY + 5}
-                          width={Math.min(focusBarW - 4, 44)}
-                          height={18}
-                          rx="4"
-                          fill={inkColor}
-                        />
-                        <text
-                          x={focusX + focusBarW / 2}
-                          y={manualBarY + 14}
-                          textAnchor="middle"
-                          dominantBaseline="central"
-                          fill={invertedInk}
-                          fontSize={isNarrowChart ? '10' : '11'}
-                          fontWeight="800"
-                          fontFamily="var(--font-mono)"
-                        >
-                          {durationStr}
-                        </text>
-                      </g>
-                    )}
-
-                    {/* High-Visibility Time Label Above Shorter/Narrow Bars */}
-                    {showAboveBarLabel && (
-                      <text
-                        x={focusX + focusBarW / 2}
-                        y={focusBarY - 6}
-                        textAnchor="middle"
-                        fill={inkColor}
-                        fontSize={isNarrowChart ? '10' : '11.5'}
-                        fontWeight="800"
-                        fontFamily="var(--font-mono)"
-                      >
-                        {durationStr}
-                      </text>
-                    )}
-
-                    {/* Hatched Break Bar (shown when breaks exist) */}
-                    {hasAnyBreaks &&
-                      (breakH > 0 ? (
-                        <motion.rect
-                          x={breakX}
-                          width={breakBarW}
-                          rx={range === 'monthly' ? 2 : 4}
-                          fill={`url(#${hatchPatternId})`}
+                        <line
+                          x1="0"
+                          y1="0"
+                          x2="0"
+                          y2="6"
                           stroke={inkColor}
-                          strokeWidth="1.8"
-                          strokeOpacity={barOpacity}
-                          initial={{ y: baseY, height: 0 }}
-                          animate={{ y: breakBarY, height: renderedBreakH }}
-                          transition={{
-                            duration: 0.48,
-                            delay: barAnimDelay + 0.04,
-                            ease: [0.16, 1, 0.3, 1],
-                          }}
+                          strokeWidth="2.2"
                         />
-                      ) : (
-                        <rect
-                          x={breakX}
-                          y={baseY - 2}
-                          width={breakBarW}
-                          height={2}
-                          fill={inkColor}
-                          fillOpacity="0.18"
-                        />
-                      ))}
-
-                    {/* Trajectory Anchor Dot on Studied Bar Crown */}
-                    {focusH > 0 && (
-                      <circle
-                        cx={focusX + focusBarW / 2}
-                        cy={focusBarY}
-                        r={isHovered ? 4.5 : 3.2}
-                        fill={invertedInk}
-                        stroke={inkColor}
-                        strokeWidth="2"
-                      />
-                    )}
-
-                    {/* Crisp Monochrome % Increase/Decrease Indicator Inside the Graph */}
-                    {showDeltaInsideGraph && (
-                      <motion.g
-                        initial={{ opacity: 0, y: 6 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        transition={{ duration: 0.35, delay: barAnimDelay + 0.14 }}
+                      </pattern>
+                      <pattern
+                        id={manualPatternId}
+                        width="6"
+                        height="6"
+                        patternUnits="userSpaceOnUse"
                       >
-                        {focusH > 0 && !showAboveBarLabel && (
+                        <rect width="6" height="6" fill={invertedInk} />
+                        <line
+                          x1="0"
+                          y1="2"
+                          x2="6"
+                          y2="2"
+                          stroke={inkColor}
+                          strokeWidth="2.2"
+                        />
+                      </pattern>
+                    </defs>
+
+                    {/* Clean Horizontal Gridlines & Y-Axis */}
+                    {yTicks.map((val) => {
+                      const y = padTop + barPlotH - (val / chartMax) * barPlotH;
+                      return (
+                        <g key={val}>
                           <line
-                            x1={focusX + focusBarW / 2}
-                            y1={badgeBottomY}
-                            x2={focusX + focusBarW / 2}
-                            y2={focusBarY - 3}
-                            stroke={inkColor}
-                            strokeOpacity="0.45"
-                            strokeWidth="1.2"
+                            x1={padLeft}
+                            y1={y}
+                            x2={svgWidth - padRight}
+                            y2={y}
+                            stroke={val === 0 ? inkColor : gridColor}
+                            strokeWidth={val === 0 ? 1.8 : 1}
+                            strokeDasharray={val === 0 ? undefined : '3 5'}
                           />
-                        )}
-                        <rect
-                          x={clampedBadgeX - badgeWidth / 2}
-                          y={badgeTopY}
-                          width={badgeWidth}
-                          height={badgeHeight}
-                          rx="5"
-                          fill={isPositive ? inkColor : isDark ? '#000000' : '#ffffff'}
-                          stroke={inkColor}
-                          strokeWidth="1.5"
-                        />
-                        <text
-                          x={clampedBadgeX}
-                          y={badgeTopY + badgeHeight / 2 + 0.5}
-                          textAnchor="middle"
-                          dominantBaseline="central"
-                          fill={isPositive ? invertedInk : inkColor}
-                          fontSize={isNarrowChart ? '9.5' : '10.5'}
-                          fontWeight="800"
-                          fontFamily="var(--font-mono)"
+                          <text
+                            x={padLeft - 8}
+                            y={y + 4}
+                            textAnchor="end"
+                            fill={subtleInk}
+                            fontSize={isNarrowChart ? '10.5' : '11.5'}
+                            fontWeight="700"
+                            fontFamily="var(--font-mono)"
+                          >
+                            {formatAxisTick(val)}
+                          </text>
+                        </g>
+                      );
+                    })}
+
+                    {buckets.map((bucket, idx) => {
+                      const centerX = padLeft + idx * slotW + slotW / 2;
+                      const focusH = (bucket.focusMinutes / chartMax) * barPlotH;
+                      const breakH = (bucket.breakMinutes / chartMax) * barPlotH;
+                      const focusX = getFocusBarX(idx);
+                      const breakX = focusX + focusBarW + barGap;
+                      const baseY = padTop + barPlotH;
+                      const isHovered = hoveredIndex === idx;
+
+                      const renderedFocusH = focusH > 0 ? Math.max(10, focusH) : 0;
+                      const renderedBreakH = breakH > 0 ? Math.max(8, breakH) : 0;
+                      const focusBarY = focusH > 0 ? baseY - renderedFocusH : baseY;
+
+                      const measuredRatio =
+                        bucket.focusMinutes > 0 ? bucket.measuredMinutes / bucket.focusMinutes : 1;
+                      const measuredPartH =
+                        bucket.measuredMinutes > 0
+                          ? bucket.manualMinutes > 0
+                            ? Math.max(4, Math.round(renderedFocusH * measuredRatio))
+                            : renderedFocusH
+                          : 0;
+                      const manualPartH = Math.max(0, renderedFocusH - measuredPartH);
+                      const manualBarY = focusBarY;
+                      const measuredBarY = baseY - measuredPartH;
+
+                      const durationStr = formatDurationMinutes(bucket.focusMinutes);
+                      const showInsideMeasured =
+                        range !== 'monthly' &&
+                        bucket.focusMinutes >= 1 &&
+                        measuredPartH >= 28 &&
+                        focusBarW >= (durationStr.length > 3 ? 40 : 28);
+                      const showAboveBarLabel =
+                        range !== 'monthly' && bucket.focusMinutes >= 1 && !showInsideMeasured;
+
+                      const delta = bucketDeltas[idx];
+                      const showDeltaText =
+                        delta !== null &&
+                        (range !== 'monthly' || isHovered || idx === peakBucketIdx);
+                      const isPositive = (delta ?? 0) > 0;
+                      const isNegative = (delta ?? 0) < 0;
+                      const deltaText =
+                        delta === null
+                          ? ''
+                          : isPositive
+                            ? `+${delta}%`
+                            : isNegative
+                              ? `${delta}%`
+                              : '0%';
+
+                      const breakBarY = breakH > 0 ? baseY - renderedBreakH : baseY;
+                      const anchorTopY = focusH > 0 ? focusBarY : breakBarY;
+                      const deltaY = Math.max(
+                        14,
+                        anchorTopY - (showAboveBarLabel ? 22 : 9),
+                      );
+
+                      const barOpacity = hoveredIndex === null || isHovered ? 1 : 0.42;
+                      const barRadius = range === 'monthly' ? 2 : 6;
+                      const barAnimDelay = Math.min(idx * 0.03, 0.25);
+
+                      return (
+                        <g
+                          key={`bar-${range}-${offset}-${bucket.key}`}
+                          onMouseEnter={() => setHoveredIndex(idx)}
+                          onMouseLeave={() => setHoveredIndex(null)}
+                          onClick={() => setHoveredIndex(hoveredIndex === idx ? null : idx)}
+                          className="cursor-pointer"
                         >
-                          {deltaText}
-                        </text>
-                      </motion.g>
+                          {/* Subtle Slot Highlight on Hover/Tap */}
+                          <rect
+                            x={padLeft + idx * slotW + 2}
+                            y={padTop}
+                            width={Math.max(4, slotW - 4)}
+                            height={barPlotH}
+                            rx="6"
+                            fill={inkColor}
+                            fillOpacity={isHovered ? 0.07 : 0}
+                          />
+
+                          {/* Solid Measured Focus Segment */}
+                          {measuredPartH > 0 && (
+                            <motion.rect
+                              x={focusX}
+                              width={focusBarW}
+                              rx={manualPartH > 0 ? 0 : barRadius}
+                              fill={inkColor}
+                              fillOpacity={barOpacity}
+                              initial={{ y: baseY, height: 0 }}
+                              animate={{ y: measuredBarY, height: measuredPartH }}
+                              transition={{
+                                duration: 0.55,
+                                delay: barAnimDelay,
+                                ease: [0.22, 1, 0.36, 1],
+                              }}
+                            />
+                          )}
+
+                          {/* Added Studied Time Segment (Stacked Top) */}
+                          {manualPartH > 0 && (
+                            <motion.rect
+                              x={focusX}
+                              width={focusBarW}
+                              rx={barRadius}
+                              fill={`url(#${manualPatternId})`}
+                              fillOpacity={barOpacity}
+                              stroke={inkColor}
+                              strokeWidth={range === 'monthly' ? 1.1 : 1.8}
+                              initial={{ y: baseY, height: 0 }}
+                              animate={{ y: manualBarY, height: manualPartH }}
+                              transition={{
+                                duration: 0.55,
+                                delay: barAnimDelay + 0.04,
+                                ease: [0.22, 1, 0.36, 1],
+                              }}
+                            />
+                          )}
+
+                          {measuredPartH > 0 && manualPartH > 0 && (
+                            <line
+                              x1={focusX}
+                              y1={measuredBarY}
+                              x2={focusX + focusBarW}
+                              y2={measuredBarY}
+                              stroke={inkColor}
+                              strokeWidth="1.8"
+                            />
+                          )}
+
+                          {/* Duration Readout Inside Tall Bars */}
+                          {showInsideMeasured && (
+                            <text
+                              x={focusX + focusBarW / 2}
+                              y={measuredBarY + 18}
+                              textAnchor="middle"
+                              fill={invertedInk}
+                              fontSize={isNarrowChart ? '10' : '11.5'}
+                              fontWeight="800"
+                              fontFamily="var(--font-mono)"
+                            >
+                              {durationStr}
+                            </text>
+                          )}
+
+                          {/* Duration Readout Cleanly Above Shorter Bars */}
+                          {showAboveBarLabel && (
+                            <text
+                              x={focusX + focusBarW / 2}
+                              y={focusBarY - 6}
+                              textAnchor="middle"
+                              fill={inkColor}
+                              fontSize={isNarrowChart ? '10' : '11'}
+                              fontWeight="800"
+                              fontFamily="var(--font-mono)"
+                            >
+                              {durationStr}
+                            </text>
+                          )}
+
+                          {/* Hatched Break Bar */}
+                          {hasAnyBreaks &&
+                            (breakH > 0 ? (
+                              <motion.rect
+                                x={breakX}
+                                width={breakBarW}
+                                rx={range === 'monthly' ? 2 : 4}
+                                fill={`url(#${hatchPatternId})`}
+                                stroke={inkColor}
+                                strokeWidth="1.5"
+                                strokeOpacity={barOpacity}
+                                initial={{ y: baseY, height: 0 }}
+                                animate={{ y: breakBarY, height: renderedBreakH }}
+                                transition={{
+                                  duration: 0.5,
+                                  delay: barAnimDelay + 0.03,
+                                  ease: [0.22, 1, 0.36, 1],
+                                }}
+                              />
+                            ) : (
+                              <rect
+                                x={breakX}
+                                y={baseY - 1.5}
+                                width={breakBarW}
+                                height={1.5}
+                                fill={inkColor}
+                                fillOpacity="0.16"
+                              />
+                            ))}
+
+                          {/* Clean Unboxed % Delta Label Above Bar */}
+                          {showDeltaText && (
+                            <motion.text
+                              x={focusH > 0 ? focusX + focusBarW / 2 : centerX}
+                              y={deltaY}
+                              textAnchor="middle"
+                              fill={inkColor}
+                              fillOpacity={isHovered ? 1 : isPositive ? 0.88 : 0.58}
+                              fontSize={isNarrowChart ? '9.5' : '10.5'}
+                              fontWeight="800"
+                              fontFamily="var(--font-mono)"
+                              initial={{ opacity: 0, y: 4 }}
+                              animate={{ opacity: 1, y: 0 }}
+                              transition={{ duration: 0.3, delay: barAnimDelay + 0.16 }}
+                            >
+                              {deltaText}
+                            </motion.text>
+                          )}
+
+                          {/* X-Axis Labels */}
+                          {bucket.label && (
+                            <text
+                              x={centerX}
+                              y={baseY + 20}
+                              textAnchor="middle"
+                              fill={isHovered ? inkColor : subtleInk}
+                              fontSize={isNarrowChart && range === 'daily' ? '10' : '11.5'}
+                              fontWeight={isHovered ? '800' : '700'}
+                              fontFamily="var(--font-sans)"
+                            >
+                              {isNarrowChart && range === 'daily' && idx % 2 === 1
+                                ? ''
+                                : bucket.label}
+                            </text>
+                          )}
+                          {range === 'weekly' && !isNarrowChart && bucket.subLabel && (
+                            <text
+                              x={centerX}
+                              y={baseY + 36}
+                              textAnchor="middle"
+                              fill={subtleInk}
+                              fontSize="10"
+                              fontFamily="var(--font-mono)"
+                            >
+                              {bucket.subLabel}
+                            </text>
+                          )}
+                        </g>
+                      );
+                    })}
+                  </svg>
+                </motion.div>
+              )}
+            </AnimatePresence>
+
+            {/* B. SMOOTH ANIMATED LINE GRAPH (Synced Interactive Crosshair) */}
+            <AnimatePresence initial={false}>
+              {(chartViewMode === 'both' || chartViewMode === 'line') && (
+                <motion.div
+                  key="line-chart-panel"
+                  initial={{ opacity: 0, y: 12 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -8 }}
+                  transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
+                  className={
+                    chartViewMode === 'both'
+                      ? 'pt-4 border-t border-black/10 dark:border-white/15'
+                      : ''
+                  }
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-bold uppercase tracking-wider text-black/60 dark:text-white/65 mb-1">
+                    <span>Focus Trend Line</span>
+                    <div className="flex items-center gap-3 font-sans normal-case font-semibold">
+                      <span className="inline-flex items-center gap-1.5">
+                        <span className="inline-block w-4 h-[2.5px] bg-black dark:bg-white rounded-full" />
+                        <span>Studied Curve</span>
+                      </span>
+                      {hasAnyBreaks && (
+                        <span className="inline-flex items-center gap-1.5 opacity-75">
+                          <span className="inline-block w-4 border-t-2 border-dashed border-black dark:border-white" />
+                          <span>Breaks</span>
+                        </span>
+                      )}
+                      {range !== 'daily' && settings.dailyGoalMinutes <= chartMax && (
+                        <span className="inline-flex items-center gap-1.5 opacity-70">
+                          <span className="inline-block w-3 border-t border-dotted border-black dark:border-white" />
+                          <span>Goal ({formatDurationMinutes(settings.dailyGoalMinutes)})</span>
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  <svg
+                    viewBox={`0 0 ${svgWidth} ${lineSvgHeight}`}
+                    className="block w-full h-auto"
+                    role="img"
+                    aria-label="Animated line graph showing studied focus trend over time"
+                  >
+                    <defs>
+                      <linearGradient id={lineAreaGradId} x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stopColor={inkColor} stopOpacity={isDark ? 0.24 : 0.16} />
+                        <stop offset="100%" stopColor={inkColor} stopOpacity="0" />
+                      </linearGradient>
+                    </defs>
+
+                    {/* Gridlines */}
+                    {yTicks.map((val) => {
+                      const y = linePadTop + linePlotH - (val / chartMax) * linePlotH;
+                      return (
+                        <g key={`line-y-${val}`}>
+                          <line
+                            x1={padLeft}
+                            y1={y}
+                            x2={svgWidth - padRight}
+                            y2={y}
+                            stroke={val === 0 ? inkColor : gridColor}
+                            strokeWidth={val === 0 ? 1.8 : 1}
+                            strokeDasharray={val === 0 ? undefined : '3 5'}
+                          />
+                          <text
+                            x={padLeft - 8}
+                            y={y + 4}
+                            textAnchor="end"
+                            fill={subtleInk}
+                            fontSize={isNarrowChart ? '10.5' : '11.5'}
+                            fontWeight="700"
+                            fontFamily="var(--font-mono)"
+                          >
+                            {formatAxisTick(val)}
+                          </text>
+                        </g>
+                      );
+                    })}
+
+                    {/* Daily Goal Dotted Reference Line */}
+                    {range !== 'daily' &&
+                      settings.dailyGoalMinutes > 0 &&
+                      settings.dailyGoalMinutes <= chartMax && (
+                        <line
+                          x1={padLeft}
+                          y1={
+                            linePadTop +
+                            linePlotH -
+                            (settings.dailyGoalMinutes / chartMax) * linePlotH
+                          }
+                          x2={svgWidth - padRight}
+                          y2={
+                            linePadTop +
+                            linePlotH -
+                            (settings.dailyGoalMinutes / chartMax) * linePlotH
+                          }
+                          stroke={inkColor}
+                          strokeOpacity="0.4"
+                          strokeWidth="1.2"
+                          strokeDasharray="2 4"
+                        />
+                      )}
+
+                    {/* Gradient Area Fill Under Focus Curve */}
+                    {focusAreaPath && (
+                      <motion.path
+                        key={`line-area-${range}-${offset}-${buckets.length}`}
+                        d={focusAreaPath}
+                        fill={`url(#${lineAreaGradId})`}
+                        initial={{ opacity: 0 }}
+                        animate={{ opacity: 1 }}
+                        transition={{ duration: 0.65, delay: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                      />
                     )}
 
-                    {/* X-Axis Labels */}
-                    {bucket.label && (
-                      <text
-                        x={centerX}
-                        y={baseY + 21}
-                        textAnchor="middle"
-                        fill={isHovered ? inkColor : subtleInk}
-                        fontSize={isNarrowChart && range === 'daily' ? '10' : '12'}
-                        fontWeight="700"
-                        fontFamily="var(--font-sans)"
-                      >
-                        {isNarrowChart && range === 'daily' && idx % 2 === 1
-                          ? ''
-                          : bucket.label}
-                      </text>
+                    {/* Secondary Dashed Break Curve */}
+                    {hasAnyBreaks && breakLinePath && (
+                      <motion.path
+                        key={`line-break-${range}-${offset}`}
+                        d={breakLinePath}
+                        fill="none"
+                        stroke={inkColor}
+                        strokeWidth="1.6"
+                        strokeDasharray="5 5"
+                        initial={{ pathLength: 0, strokeOpacity: 0 }}
+                        animate={{ pathLength: 1, strokeOpacity: 0.45 }}
+                        transition={{ duration: 0.85, ease: [0.22, 1, 0.36, 1] }}
+                      />
                     )}
-                    {range === 'weekly' && !isNarrowChart && bucket.subLabel && (
-                      <text
-                        x={centerX}
-                        y={baseY + 38}
-                        textAnchor="middle"
-                        fill={subtleInk}
-                        fontSize="10.5"
-                        fontFamily="var(--font-mono)"
-                      >
-                        {bucket.subLabel}
-                      </text>
+
+                    {/* Primary Smooth Animated Focus Line */}
+                    {focusLinePath && (
+                      <motion.path
+                        key={`line-focus-${range}-${offset}`}
+                        d={focusLinePath}
+                        fill="none"
+                        stroke={inkColor}
+                        strokeWidth="2.8"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        initial={{ pathLength: 0, opacity: 0.25 }}
+                        animate={{ pathLength: 1, opacity: 1 }}
+                        transition={{ duration: 0.85, ease: [0.22, 1, 0.36, 1] }}
+                      />
                     )}
-                  </g>
-                );
-              })}
-            </svg>
+
+                    {/* Synced Vertical Crosshair Guide */}
+                    {hoveredIndex !== null && focusLinePts[hoveredIndex] && (
+                      <line
+                        x1={focusLinePts[hoveredIndex].x}
+                        y1={linePadTop}
+                        x2={focusLinePts[hoveredIndex].x}
+                        y2={linePadTop + linePlotH}
+                        stroke={inkColor}
+                        strokeOpacity="0.4"
+                        strokeWidth="1.2"
+                        strokeDasharray="3 3"
+                      />
+                    )}
+
+                    {/* Interactive Nodes + Hit Areas */}
+                    {buckets.map((bucket, idx) => {
+                      const pt = focusLinePts[idx];
+                      if (!pt) return null;
+                      const isHovered = hoveredIndex === idx;
+                      const isPeak = idx === peakBucketIdx && bucket.focusMinutes > 0;
+                      const showNodeValue =
+                        bucket.focusMinutes > 0 &&
+                        (isHovered ||
+                          isPeak ||
+                          (range === 'weekly' && !isNarrowChart));
+
+                      return (
+                        <g
+                          key={`line-pt-${range}-${offset}-${bucket.key}`}
+                          onMouseEnter={() => setHoveredIndex(idx)}
+                          onMouseLeave={() => setHoveredIndex(null)}
+                          onClick={() => setHoveredIndex(hoveredIndex === idx ? null : idx)}
+                          className="cursor-pointer"
+                        >
+                          {/* Invisible wide touch column for effortless mobile tapping */}
+                          <rect
+                            x={padLeft + idx * slotW}
+                            y={linePadTop}
+                            width={slotW}
+                            height={linePlotH}
+                            fill="transparent"
+                          />
+
+                          {(bucket.focusMinutes > 0 || isHovered) && (
+                            <motion.circle
+                              cx={pt.x}
+                              cy={pt.y}
+                              r={isHovered ? 6 : isPeak ? 4.8 : range === 'monthly' ? 2.6 : 3.8}
+                              fill={isHovered || isPeak ? inkColor : invertedInk}
+                              stroke={inkColor}
+                              strokeWidth={isHovered ? 2.5 : 2}
+                              initial={{ scale: 0, opacity: 0 }}
+                              animate={{ scale: 1, opacity: 1 }}
+                              transition={{
+                                duration: 0.3,
+                                delay: Math.min(0.2 + idx * 0.028, 0.65),
+                                ease: [0.22, 1, 0.36, 1],
+                              }}
+                            />
+                          )}
+
+                          {showNodeValue && (
+                            <text
+                              x={Math.max(
+                                padLeft + 22,
+                                Math.min(svgWidth - padRight - 22, pt.x),
+                              )}
+                              y={Math.max(14, pt.y - 11)}
+                              textAnchor="middle"
+                              fill={inkColor}
+                              fontSize={isHovered ? '11' : '10'}
+                              fontWeight="800"
+                              fontFamily="var(--font-mono)"
+                            >
+                              {formatDurationMinutes(bucket.focusMinutes)}
+                            </text>
+                          )}
+
+                          {bucket.label && (
+                            <text
+                              x={pt.x}
+                              y={linePadTop + linePlotH + 20}
+                              textAnchor="middle"
+                              fill={isHovered ? inkColor : subtleInk}
+                              fontSize={isNarrowChart && range === 'daily' ? '10' : '11.5'}
+                              fontWeight={isHovered ? '800' : '700'}
+                              fontFamily="var(--font-sans)"
+                            >
+                              {isNarrowChart && range === 'daily' && idx % 2 === 1
+                                ? ''
+                                : bucket.label}
+                            </text>
+                          )}
+                          {range === 'weekly' && !isNarrowChart && bucket.subLabel && (
+                            <text
+                              x={pt.x}
+                              y={linePadTop + linePlotH + 36}
+                              textAnchor="middle"
+                              fill={subtleInk}
+                              fontSize="10"
+                              fontFamily="var(--font-mono)"
+                            >
+                              {bucket.subLabel}
+                            </text>
+                          )}
+                        </g>
+                      );
+                    })}
+                  </svg>
+                </motion.div>
+              )}
+            </AnimatePresence>
 
             {periodSessions.length === 0 && (
               <div className="pointer-events-none absolute inset-0 flex items-center justify-center p-4">
-                <div className="pointer-events-auto rounded-xl border-2 border-black dark:border-white bg-white dark:bg-black px-5 py-3 text-xs font-bold text-center shadow-[0_12px_32px_rgba(0,0,0,0.08)] dark:shadow-[0_12px_32px_rgba(255,255,255,0.06)] space-y-2.5">
+                <div className="pointer-events-auto rounded-2xl border border-black/25 dark:border-white/30 bg-white/95 dark:bg-black/95 backdrop-blur-sm px-5 py-3.5 text-xs font-bold text-center shadow-[0_12px_32px_rgba(0,0,0,0.08)] dark:shadow-[0_12px_32px_rgba(255,255,255,0.06)] space-y-2.5">
                   <div>No logs in this window yet — complete a focus session or add studied time</div>
                   {onAddStudiedSession && (
                     <button
@@ -1813,8 +2161,8 @@ export function AnalyticsPage({
                   initial={{ opacity: 0, y: 6 }}
                   animate={{ opacity: 1, y: 0 }}
                   exit={{ opacity: 0, y: -4 }}
-                  transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
-                  className="mt-2 rounded-xl border-2 border-black dark:border-white bg-black text-white dark:bg-white dark:text-black px-4 py-3 text-xs space-y-2"
+                  transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                  className="rounded-xl border-2 border-black dark:border-white bg-black text-white dark:bg-white dark:text-black px-4 py-3 text-xs space-y-1.5"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-2.5">
@@ -1825,7 +2173,8 @@ export function AnalyticsPage({
                           : ''}
                       </span>
                       {bucketDeltas[hoveredIndex] !== null && (
-                        <span className="font-mono-tabular font-extrabold px-2 py-0.5 rounded border border-current">
+                        <span className="font-mono-tabular font-extrabold">
+                          ·{' '}
                           {bucketDeltas[hoveredIndex]! > 0
                             ? `▲ +${bucketDeltas[hoveredIndex]}%`
                             : bucketDeltas[hoveredIndex]! < 0
@@ -1838,7 +2187,7 @@ export function AnalyticsPage({
                       type="button"
                       onClick={() => setHoveredIndex(null)}
                       aria-label="Clear bar inspection"
-                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-current/60 hover:opacity-75 cursor-pointer font-semibold"
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border border-current/40 hover:opacity-75 cursor-pointer font-semibold"
                     >
                       <X className="w-3 h-3" />
                       <span>Close</span>
@@ -1861,9 +2210,9 @@ export function AnalyticsPage({
                   </div>
                 </motion.div>
               ) : (
-                <div className="mt-2 min-h-[42px] flex items-center justify-between gap-2 px-4 py-2 rounded-xl border-2 border-black dark:border-white bg-white text-black dark:bg-black dark:text-white text-xs">
-                  <span className="font-medium text-black/75 dark:text-white/80">
-                    Tap or hover any bar to lock &amp; inspect measured, added time, and % change.
+                <div className="min-h-[40px] flex items-center justify-between gap-2 px-4 py-2 rounded-xl border border-black/15 dark:border-white/20 bg-black/[0.02] dark:bg-white/[0.03] text-xs">
+                  <span className="font-medium text-black/70 dark:text-white/75">
+                    Tap or hover any bar or curve point to inspect measured, added time, and % change.
                   </span>
                 </div>
               )}
@@ -1871,11 +2220,11 @@ export function AnalyticsPage({
           </div>
         </motion.section>
 
-        {/* 2. High-Contrast 4-Card KPI Strip (with Today's Fresh Daily Counter First) */}
+        {/* 2. Clean 4-Card KPI Strip */}
         <motion.section
           initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.35, delay: 0.06, ease: [0.16, 1, 0.3, 1] }}
+          transition={{ duration: 0.35, delay: 0.06, ease: [0.22, 1, 0.36, 1] }}
           className="grid grid-cols-2 lg:grid-cols-4 gap-4"
         >
           {/* Primary Inverted High-Contrast Hero Metric: Today's Fresh Measurement */}
@@ -1885,7 +2234,7 @@ export function AnalyticsPage({
                 Today&apos;s Studied
               </span>
               {deepMetrics.todayVsYesterdayPct !== null && (
-                <span className="text-[11px] font-bold font-mono-tabular px-1.5 py-0.5 rounded border border-current">
+                <span className="text-[11px] font-bold font-mono-tabular opacity-90">
                   {deepMetrics.todayVsYesterdayPct > 0
                     ? `▲ +${deepMetrics.todayVsYesterdayPct}%`
                     : deepMetrics.todayVsYesterdayPct < 0
@@ -1908,28 +2257,28 @@ export function AnalyticsPage({
                   className="h-full bg-white dark:bg-black rounded-full"
                   initial={{ width: 0 }}
                   animate={{ width: `${deepMetrics.goalProgressPct}%` }}
-                  transition={{ duration: 0.6, ease: [0.16, 1, 0.3, 1] }}
+                  transition={{ duration: 0.6, ease: [0.22, 1, 0.36, 1] }}
                 />
               </div>
             </div>
           </div>
 
-          <div className="min-w-0 rounded-2xl border-2 border-black dark:border-white bg-white dark:bg-black p-4 sm:p-5 flex flex-col justify-between gap-2">
-            <div className="text-xs font-bold uppercase tracking-wider text-black/75 dark:text-white/80">
+          <div className="min-w-0 rounded-2xl border border-black/15 dark:border-white/20 bg-white dark:bg-black p-4 sm:p-5 flex flex-col justify-between gap-2">
+            <div className="text-xs font-bold uppercase tracking-wider text-black/65 dark:text-white/70">
               {range === 'daily' ? 'Selected Day' : range === 'weekly' ? 'Weekly Total' : '30-Day Total'}
             </div>
             <div className="text-3xl sm:text-4xl font-bold font-mono-tabular">
               {formatDurationMinutes(deepMetrics.focusMinutes)}
             </div>
-            <div className="text-xs font-mono-tabular text-black/75 dark:text-white/80">
+            <div className="text-xs font-mono-tabular text-black/70 dark:text-white/75">
               {deepMetrics.manualFocusMinutes > 0
                 ? `${formatDurationMinutes(deepMetrics.measuredFocusMinutes)} + ${formatDurationMinutes(deepMetrics.manualFocusMinutes)} added`
                 : `${deepMetrics.focusSessions} sessions · ${deepMetrics.focusSharePct}% focus`}
             </div>
           </div>
 
-          <div className="min-w-0 rounded-2xl border-2 border-black dark:border-white bg-white dark:bg-black p-4 sm:p-5 flex flex-col justify-between gap-2">
-            <div className="text-xs font-bold uppercase tracking-wider text-black/75 dark:text-white/80">
+          <div className="min-w-0 rounded-2xl border border-black/15 dark:border-white/20 bg-white dark:bg-black p-4 sm:p-5 flex flex-col justify-between gap-2">
+            <div className="text-xs font-bold uppercase tracking-wider text-black/65 dark:text-white/70">
               Focus Purity &amp; Presence
             </div>
             <div className="text-3xl sm:text-4xl font-bold font-mono-tabular">
@@ -1937,7 +2286,7 @@ export function AnalyticsPage({
                 ? `${deepMetrics.presenceRatePct}%`
                 : `${todayDebrief.purityPct}%`}
             </div>
-            <div className="text-xs font-mono-tabular text-black/75 dark:text-white/80">
+            <div className="text-xs font-mono-tabular text-black/70 dark:text-white/75">
               {deepMetrics.distractionsPerHour.toFixed(1)} urges/hr ·{' '}
               {deepMetrics.presenceTotal > 0
                 ? `${deepMetrics.presenceConfirmed}/${deepMetrics.presenceTotal} present`
@@ -1945,30 +2294,30 @@ export function AnalyticsPage({
             </div>
           </div>
 
-          <div className="min-w-0 rounded-2xl border-2 border-black dark:border-white bg-white dark:bg-black p-4 sm:p-5 flex flex-col justify-between gap-2">
-            <div className="text-xs font-bold uppercase tracking-wider text-black/75 dark:text-white/80">
+          <div className="min-w-0 rounded-2xl border border-black/15 dark:border-white/20 bg-white dark:bg-black p-4 sm:p-5 flex flex-col justify-between gap-2">
+            <div className="text-xs font-bold uppercase tracking-wider text-black/65 dark:text-white/70">
               Consistency Streak
             </div>
             <div className="text-3xl sm:text-4xl font-bold font-mono-tabular">
               {deepMetrics.currentStreak}d
             </div>
-            <div className="text-xs font-mono-tabular text-black/75 dark:text-white/80">
+            <div className="text-xs font-mono-tabular text-black/70 dark:text-white/75">
               Best {deepMetrics.bestStreak}d · {xpState.totalXp} XP ({monolithRank.name})
             </div>
           </div>
         </motion.section>
 
-        {/* 3. 24-Hour Polar Clock (4 cols) + Mastery Progression & Streak Shield (8 cols) */}
+        {/* 3. 24-Hour Polar Clock (5 cols) + Mastery Progression & Streak Shield (7 cols) */}
         <section className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
-          <div className="min-w-0 lg:col-span-5 rounded-2xl border-2 border-black dark:border-white p-5 sm:p-6 flex flex-col justify-between">
+          <div className="min-w-0 lg:col-span-5 rounded-2xl border border-black/15 dark:border-white/20 p-5 sm:p-6 flex flex-col justify-between">
             <div className="flex items-center justify-between gap-2">
               <div>
                 <h2 className="text-base font-bold">24-Hour Polar Clock</h2>
-                <p className="text-xs text-black/70 dark:text-white/75 mt-0.5">
+                <p className="text-xs text-black/65 dark:text-white/70 mt-0.5">
                   Hourly focus density.
                 </p>
               </div>
-              <span className="text-xs font-mono-tabular font-bold px-2.5 py-1 rounded-lg border-2 border-black dark:border-white bg-black text-white dark:bg-white dark:text-black shrink-0">
+              <span className="text-xs font-mono-tabular font-bold text-black/80 dark:text-white/85 shrink-0">
                 {hoveredPolarHour !== null
                   ? `${String(hoveredPolarHour).padStart(2, '0')}:00 · ${formatDurationMinutes(deepMetrics.hourHistogram[hoveredPolarHour])}`
                   : deepMetrics.peakHour >= 0
@@ -2083,14 +2432,14 @@ export function AnalyticsPage({
             </div>
           </div>
 
-          <div className="min-w-0 lg:col-span-7 rounded-2xl border-2 border-black dark:border-white p-5 sm:p-6 flex flex-col justify-between gap-4">
+          <div className="min-w-0 lg:col-span-7 rounded-2xl border border-black/15 dark:border-white/20 p-5 sm:p-6 flex flex-col justify-between gap-4">
             <div className="flex items-center justify-between gap-4">
               <div>
-                <div className="text-xs font-bold uppercase tracking-wider text-black/70 dark:text-white/75">
+                <div className="text-xs font-bold uppercase tracking-wider text-black/65 dark:text-white/70">
                   Mastery Progression
                 </div>
                 <h2 className="text-xl font-bold mt-0.5">{monolithRank.name}</h2>
-                <p className="text-xs text-black/75 dark:text-white/80 mt-1 font-mono-tabular">
+                <p className="text-xs text-black/70 dark:text-white/75 mt-1 font-mono-tabular">
                   {monolithRank.nextXp !== null
                     ? `${Math.max(0, monolithRank.nextXp - xpState.totalXp)} XP to ${
                         MONOLITH_RANKS[monolithRank.tier]?.name ?? 'Next Rank'
@@ -2148,7 +2497,7 @@ export function AnalyticsPage({
               </svg>
             </div>
 
-            <div className="space-y-3">
+            <div className="space-y-4">
               <div>
                 <div className="flex items-center justify-between text-xs font-bold font-mono-tabular mb-1.5">
                   <span>{monolithRank.minXp} XP</span>
@@ -2156,7 +2505,7 @@ export function AnalyticsPage({
                     {monolithRank.nextXp !== null ? `${monolithRank.nextXp} XP` : '700+ XP'}
                   </span>
                 </div>
-                <div className="h-3 w-full rounded-full border-2 border-black dark:border-white p-0.5 overflow-hidden">
+                <div className="h-3 w-full rounded-full border border-black/35 dark:border-white/35 p-0.5 overflow-hidden">
                   <motion.div
                     className="h-full bg-black dark:bg-white rounded-full"
                     initial={{ width: 0 }}
@@ -2174,19 +2523,79 @@ export function AnalyticsPage({
                             )
                       }%`,
                     }}
-                    transition={{ duration: 0.6, ease: [0.16, 1, 0.3, 1] }}
+                    transition={{ duration: 0.6, ease: [0.22, 1, 0.36, 1] }}
                   />
                 </div>
               </div>
 
+              {/* Habit Momentum (7d vs 30d) + Rank Forecast + Monolith Honors */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-1 text-xs">
+                <div className="rounded-xl bg-black/[0.03] dark:bg-white/[0.04] px-3 py-2.5">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-black/60 dark:text-white/65">
+                    7d Momentum
+                  </div>
+                  <div className="font-mono-tabular font-extrabold text-sm mt-0.5">
+                    {deepMetrics.momentumPct > 0
+                      ? `+${deepMetrics.momentumPct}%`
+                      : `${deepMetrics.momentumPct}%`}
+                  </div>
+                  <div className="text-[10px] font-mono-tabular text-black/60 dark:text-white/65">
+                    {formatDurationMinutes(deepMetrics.avg7dMin)}/d avg
+                  </div>
+                </div>
+
+                <div className="rounded-xl bg-black/[0.03] dark:bg-white/[0.04] px-3 py-2.5">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-black/60 dark:text-white/65">
+                    Rank ETA
+                  </div>
+                  <div className="font-mono-tabular font-extrabold text-sm mt-0.5">
+                    {monolithRank.nextXp === null
+                      ? 'Maxed'
+                      : deepMetrics.dailyXpPace >= 0.5
+                        ? `~${Math.max(
+                            1,
+                            Math.ceil((monolithRank.nextXp - xpState.totalXp) / deepMetrics.dailyXpPace),
+                          )}d`
+                        : '—'}
+                  </div>
+                  <div className="text-[10px] font-mono-tabular text-black/60 dark:text-white/65">
+                    {monolithRank.nextXp === null ? 'Sovereign' : `${Math.round(deepMetrics.dailyXpPace)} XP/day`}
+                  </div>
+                </div>
+
+                <div className="rounded-xl bg-black/[0.03] dark:bg-white/[0.04] px-3 py-2.5">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-black/60 dark:text-white/65">
+                    100h Century
+                  </div>
+                  <div className="font-mono-tabular font-extrabold text-sm mt-0.5">
+                    {Math.min(100, Math.round(deepMetrics.totalLifetimeHours))}h
+                  </div>
+                  <div className="text-[10px] font-mono-tabular text-black/60 dark:text-white/65">
+                    {deepMetrics.totalLifetimeHours >= 100 ? 'Unlocked' : 'Lifetime'}
+                  </div>
+                </div>
+
+                <div className="rounded-xl bg-black/[0.03] dark:bg-white/[0.04] px-3 py-2.5">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-black/60 dark:text-white/65">
+                    Zero-Urge · Dawn
+                  </div>
+                  <div className="font-mono-tabular font-extrabold text-sm mt-0.5">
+                    {deepMetrics.zeroUrgeBlocks} · {deepMetrics.dawnBlocks}
+                  </div>
+                  <div className="text-[10px] font-mono-tabular text-black/60 dark:text-white/65">
+                    Pure · 04–08h
+                  </div>
+                </div>
+              </div>
+
               {onActivateStreakShield && (
-                <div className="pt-3 border-t border-black/15 dark:border-white/20 flex flex-wrap items-center justify-between gap-3">
+                <div className="pt-3 border-t border-black/10 dark:border-white/15 flex flex-wrap items-center justify-between gap-3">
                   <div className="min-w-0">
                     <div className="text-xs font-bold flex items-center gap-1.5">
                       <Shield className="w-3.5 h-3.5 shrink-0" />
                       Streak Freeze Shield
                     </div>
-                    <div className="text-xs text-black/70 dark:text-white/75 font-mono-tabular">
+                    <div className="text-xs text-black/65 dark:text-white/70 font-mono-tabular">
                       {(xpState.shieldedDayKeys?.length ?? 0)} active · Cost{' '}
                       {STREAK_SHIELD_COST_XP} XP
                     </div>
@@ -2216,11 +2625,11 @@ export function AnalyticsPage({
         </section>
 
         {/* 4. End-of-Day Debrief */}
-        <section className="rounded-2xl border-2 border-black dark:border-white p-5 sm:p-6 flex flex-col justify-between gap-4">
+        <section className="rounded-2xl border border-black/15 dark:border-white/20 p-5 sm:p-6 flex flex-col justify-between gap-4">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
                 <h2 className="text-base font-bold">End-of-Day Debrief</h2>
-                <p className="text-xs text-black/75 dark:text-white/80 mt-0.5">
+                <p className="text-xs text-black/70 dark:text-white/75 mt-0.5">
                   {new Date().toLocaleDateString(undefined, {
                     weekday: 'long',
                     month: 'short',
@@ -2269,7 +2678,7 @@ export function AnalyticsPage({
             </div>
 
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2">
-              <div className="rounded-xl border-2 border-black dark:border-white bg-black text-white dark:bg-white dark:text-black p-3">
+              <div className="rounded-xl bg-black text-white dark:bg-white dark:text-black p-3.5">
                 <div className="text-[11px] font-bold uppercase tracking-wide opacity-80">
                   Today Focused
                 </div>
@@ -2277,24 +2686,24 @@ export function AnalyticsPage({
                   {formatDurationMinutes(todayDebrief.focusMin)}
                 </div>
               </div>
-              <div className="rounded-xl border-2 border-black dark:border-white p-3">
-                <div className="text-[11px] font-bold uppercase tracking-wide text-black/75 dark:text-white/80">
+              <div className="rounded-xl bg-black/[0.03] dark:bg-white/[0.04] p-3.5">
+                <div className="text-[11px] font-bold uppercase tracking-wide text-black/65 dark:text-white/70">
                   Zero-Urge Rate
                 </div>
                 <div className="text-xl font-bold font-mono-tabular mt-1">
                   {todayDebrief.purityPct}%
                 </div>
               </div>
-              <div className="rounded-xl border-2 border-black dark:border-white p-3">
-                <div className="text-[11px] font-bold uppercase tracking-wide text-black/75 dark:text-white/80">
+              <div className="rounded-xl bg-black/[0.03] dark:bg-white/[0.04] p-3.5">
+                <div className="text-[11px] font-bold uppercase tracking-wide text-black/65 dark:text-white/70">
                   Urges Resisted
                 </div>
                 <div className="text-xl font-bold font-mono-tabular mt-1">
                   {todayDebrief.urgesToday}
                 </div>
               </div>
-              <div className="rounded-xl border-2 border-black dark:border-white p-3">
-                <div className="text-[11px] font-bold uppercase tracking-wide text-black/75 dark:text-white/80">
+              <div className="rounded-xl bg-black/[0.03] dark:bg-white/[0.04] p-3.5">
+                <div className="text-[11px] font-bold uppercase tracking-wide text-black/65 dark:text-white/70">
                   Session XP
                 </div>
                 <div className="text-xl font-bold font-mono-tabular mt-1">
@@ -2305,25 +2714,25 @@ export function AnalyticsPage({
         </section>
 
         {/* 4. Day Rhythm Timeline Strip & Mode Split */}
-        <section className="rounded-2xl border-2 border-black dark:border-white p-5 sm:p-6 space-y-5">
+        <section className="rounded-2xl border border-black/15 dark:border-white/20 p-5 sm:p-6 space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 className="text-base font-bold">Day Rhythm Timeline Strip</h2>
-              <p className="text-xs text-black/70 dark:text-white/75 mt-0.5">
+              <p className="text-xs text-black/65 dark:text-white/70 mt-0.5">
                 Focus blocks (solid) and breaks (hatched) for {deepMetrics.rhythmDateLabel}.
               </p>
             </div>
-            <span className="text-xs font-mono-tabular font-bold px-2.5 py-1 rounded-lg border-2 border-black dark:border-white">
+            <span className="text-xs font-mono-tabular font-bold text-black/75 dark:text-white/80">
               {deepMetrics.rhythmSegments.length} blocks
             </span>
           </div>
 
           <div>
-            <div className="relative h-14 w-full rounded-xl border-2 border-black dark:border-white overflow-hidden bg-white dark:bg-black">
+            <div className="relative h-14 w-full rounded-xl border border-black/25 dark:border-white/25 overflow-hidden bg-white dark:bg-black">
               {[25, 50, 75].map((pct) => (
                 <div
                   key={pct}
-                  className="absolute top-0 bottom-0 w-px bg-black/20 dark:bg-white/25"
+                  className="absolute top-0 bottom-0 w-px bg-black/15 dark:bg-white/20"
                   style={{ left: `${pct}%` }}
                 />
               ))}
@@ -2334,7 +2743,7 @@ export function AnalyticsPage({
                   className={`absolute top-1.5 bottom-1.5 rounded-[4px] ${
                     seg.type === 'focus'
                       ? 'bg-black dark:bg-white'
-                      : 'border-2 border-black dark:border-white'
+                      : 'border border-black dark:border-white'
                   }`}
                   style={{
                     left: `${seg.startPct}%`,
@@ -2349,7 +2758,7 @@ export function AnalyticsPage({
                 />
               ))}
             </div>
-            <div className="flex justify-between text-xs font-bold font-mono-tabular text-black/75 dark:text-white/80 mt-2">
+            <div className="flex justify-between text-xs font-bold font-mono-tabular text-black/70 dark:text-white/75 mt-2">
               <span>00:00</span>
               <span>06:00</span>
               <span>12:00</span>
@@ -2358,7 +2767,7 @@ export function AnalyticsPage({
             </div>
           </div>
 
-          <div className="pt-4 border-t border-black/15 dark:border-white/20 grid grid-cols-1 md:grid-cols-3 gap-5 items-end">
+          <div className="pt-4 border-t border-black/10 dark:border-white/15 grid grid-cols-1 md:grid-cols-3 gap-5 items-end">
             <div>
               <div className="flex items-center justify-between text-xs mb-1.5">
                 <span className="font-bold">Countdown Mode</span>
@@ -2367,9 +2776,9 @@ export function AnalyticsPage({
                   {deepMetrics.countdownCount}
                 </span>
               </div>
-              <div className="h-5 w-full rounded-lg border-2 border-black dark:border-white p-0.5 overflow-hidden">
+              <div className="h-4 w-full rounded-lg border border-black/30 dark:border-white/30 p-0.5 overflow-hidden">
                 <motion.div
-                  className="h-full bg-black dark:bg-white rounded-[4px]"
+                  className="h-full bg-black dark:bg-white rounded-[3px]"
                   initial={{ width: 0 }}
                   animate={{
                     width: `${
@@ -2380,7 +2789,7 @@ export function AnalyticsPage({
                         : 0
                     }%`,
                   }}
-                  transition={{ duration: 0.6, ease: [0.16, 1, 0.3, 1] }}
+                  transition={{ duration: 0.6, ease: [0.22, 1, 0.36, 1] }}
                 />
               </div>
             </div>
@@ -2393,9 +2802,9 @@ export function AnalyticsPage({
                   {deepMetrics.countupCount}
                 </span>
               </div>
-              <div className="h-5 w-full rounded-lg border-2 border-black dark:border-white p-0.5 overflow-hidden">
+              <div className="h-4 w-full rounded-lg border border-black/30 dark:border-white/30 p-0.5 overflow-hidden">
                 <motion.div
-                  className="h-full rounded-[4px] border border-black dark:border-white"
+                  className="h-full rounded-[3px] border border-black dark:border-white"
                   initial={{ width: 0 }}
                   animate={{
                     width: `${
@@ -2406,7 +2815,7 @@ export function AnalyticsPage({
                         : 0
                     }%`,
                   }}
-                  transition={{ duration: 0.6, ease: [0.16, 1, 0.3, 1] }}
+                  transition={{ duration: 0.6, ease: [0.22, 1, 0.36, 1] }}
                   style={{
                     backgroundImage: isDark
                       ? 'repeating-linear-gradient(-45deg, #ffffff, #ffffff 2px, transparent 2px, transparent 5px)'
@@ -2424,12 +2833,12 @@ export function AnalyticsPage({
                   {formatDurationMinutes(settings.dailyGoalMinutes)} ({deepMetrics.goalProgressPct}%)
                 </span>
               </div>
-              <div className="h-5 w-full rounded-lg border-2 border-black dark:border-white p-0.5 overflow-hidden">
+              <div className="h-4 w-full rounded-lg border border-black/30 dark:border-white/30 p-0.5 overflow-hidden">
                 <motion.div
-                  className="h-full bg-black dark:bg-white rounded-[4px]"
+                  className="h-full bg-black dark:bg-white rounded-[3px]"
                   initial={{ width: 0 }}
                   animate={{ width: `${deepMetrics.goalProgressPct}%` }}
-                  transition={{ duration: 0.6, ease: [0.16, 1, 0.3, 1] }}
+                  transition={{ duration: 0.6, ease: [0.22, 1, 0.36, 1] }}
                 />
               </div>
             </div>
@@ -2438,9 +2847,9 @@ export function AnalyticsPage({
 
         {/* 5. 3-Column Behavioral Matrix */}
         <section className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-stretch">
-          <div className="min-w-0 rounded-2xl border-2 border-black dark:border-white p-5 sm:p-6">
+          <div className="min-w-0 rounded-2xl border border-black/15 dark:border-white/20 p-5 sm:p-6">
             <h2 className="text-base font-bold">Time-of-Day Distribution</h2>
-            <p className="text-xs text-black/70 dark:text-white/75 mt-0.5">
+            <p className="text-xs text-black/65 dark:text-white/70 mt-0.5">
               Where your focused effort concentrates across 24 hours.
             </p>
 
@@ -2458,12 +2867,12 @@ export function AnalyticsPage({
                         {formatDurationMinutes(block.minutes)} ({pct}%)
                       </span>
                     </div>
-                    <div className="h-6 w-full rounded-lg border-2 border-black dark:border-white p-0.5 overflow-hidden bg-white dark:bg-black">
+                    <div className="h-4 w-full rounded-lg border border-black/30 dark:border-white/30 p-0.5 overflow-hidden bg-white dark:bg-black">
                       <motion.div
-                        className="h-full bg-black dark:bg-white rounded-[4px]"
+                        className="h-full bg-black dark:bg-white rounded-[3px]"
                         initial={{ width: 0 }}
                         animate={{ width: `${pct}%` }}
-                        transition={{ duration: 0.55, ease: [0.16, 1, 0.3, 1] }}
+                        transition={{ duration: 0.55, ease: [0.22, 1, 0.36, 1] }}
                       />
                     </div>
                   </div>
@@ -2472,15 +2881,15 @@ export function AnalyticsPage({
             </div>
           </div>
 
-          <div className="min-w-0 rounded-2xl border-2 border-black dark:border-white p-5 sm:p-6 flex flex-col justify-between">
+          <div className="min-w-0 rounded-2xl border border-black/15 dark:border-white/20 p-5 sm:p-6 flex flex-col justify-between">
             <div>
               <div className="flex items-center justify-between gap-2">
                 <h2 className="text-base font-bold">Distraction Trigger Timing</h2>
-                <span className="text-xs font-mono-tabular font-bold px-2 py-0.5 rounded-md border border-black dark:border-white">
+                <span className="text-xs font-mono-tabular font-bold text-black/75 dark:text-white/80">
                   {deepMetrics.totalDistractions} urges
                 </span>
               </div>
-              <p className="text-xs text-black/70 dark:text-white/75 mt-0.5">
+              <p className="text-xs text-black/65 dark:text-white/70 mt-0.5">
                 When distraction urges surface inside a focus block.
               </p>
 
@@ -2517,12 +2926,12 @@ export function AnalyticsPage({
                           {phaseBucket.count} ({pct}%)
                         </span>
                       </div>
-                      <div className="h-6 w-full rounded-lg border-2 border-black dark:border-white p-0.5 overflow-hidden bg-white dark:bg-black">
+                      <div className="h-4 w-full rounded-lg border border-black/30 dark:border-white/30 p-0.5 overflow-hidden bg-white dark:bg-black">
                         <motion.div
-                          className="h-full bg-black dark:bg-white rounded-[4px]"
+                          className="h-full bg-black dark:bg-white rounded-[3px]"
                           initial={{ width: 0 }}
                           animate={{ width: `${pct}%` }}
-                          transition={{ duration: 0.55, ease: [0.16, 1, 0.3, 1] }}
+                          transition={{ duration: 0.55, ease: [0.22, 1, 0.36, 1] }}
                         />
                       </div>
                     </div>
@@ -2531,7 +2940,7 @@ export function AnalyticsPage({
               </div>
             </div>
 
-            <p className="text-xs text-black/75 dark:text-white/80 mt-4 pt-3 border-t border-black/15 dark:border-white/20 font-medium">
+            <p className="text-xs text-black/70 dark:text-white/75 mt-4 pt-3 border-t border-black/10 dark:border-white/15 font-medium">
               {deepMetrics.totalDistractions === 0
                 ? 'Zero urges logged in this window.'
                 : deepMetrics.urgeTiming.early >= deepMetrics.urgeTiming.mid &&
@@ -2543,58 +2952,124 @@ export function AnalyticsPage({
             </p>
           </div>
 
-          <div className="min-w-0 rounded-2xl border-2 border-black dark:border-white p-5 sm:p-6 flex flex-col justify-between">
-            <div className="flex items-center justify-between text-xs mb-4">
+          <div className="min-w-0 rounded-2xl border border-black/15 dark:border-white/20 p-5 sm:p-6 flex flex-col justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs mb-4">
               <div>
-                <h2 className="text-base font-bold">28-Day Focus Density</h2>
-                <p className="text-xs text-black/70 dark:text-white/75 mt-0.5">
-                  Daily goal threshold: {formatDurationMinutes(settings.dailyGoalMinutes)}
+                <h2 className="text-base font-bold">
+                  {mosaicView === '365d' ? '365-Day Monolith Mosaic' : '28-Day Focus Density'}
+                </h2>
+                <p className="text-xs text-black/65 dark:text-white/70 mt-0.5">
+                  {inspectedMosaicDay
+                    ? `${inspectedMosaicDay.label}: ${formatDurationMinutes(inspectedMosaicDay.minutes)}${inspectedMosaicDay.shielded ? ' · Shielded' : ''}`
+                    : `Daily goal: ${formatDurationMinutes(settings.dailyGoalMinutes)} · Streak ${deepMetrics.currentStreak}d`}
                 </p>
               </div>
-              <span className="font-mono-tabular font-bold px-2 py-0.5 rounded-md border border-black dark:border-white">
-                {deepMetrics.currentStreak}d
-              </span>
-            </div>
-
-            <div className="grid grid-cols-7 sm:grid-cols-14 gap-1.5">
-              {deepMetrics.heatmapDays.map((day) => {
-                const ratio = Math.min(1, day.minutes / Math.max(30, settings.dailyGoalMinutes));
-                const opacity =
-                  day.minutes === 0
-                    ? day.shielded
-                      ? 0.25
-                      : 0.04
-                    : ratio < 0.35
-                      ? 0.35
-                      : ratio < 0.7
-                        ? 0.68
-                        : 1;
-                return (
-                  <div
-                    key={day.key}
-                    title={`${day.label}: ${formatDurationMinutes(day.minutes)} focused${day.shielded ? ' · Shielded' : ''}`}
-                    className={`aspect-square rounded-[4px] ${
-                      day.shielded
-                        ? 'border-2 border-black dark:border-white'
-                        : 'border border-black/35 dark:border-white/35'
-                    }`}
-                    style={{
-                      backgroundColor: isDark
-                        ? `rgba(255,255,255,${opacity})`
-                        : `rgba(0,0,0,${opacity})`,
+              <div className="inline-flex p-0.5 rounded-lg border border-black/20 dark:border-white/25 bg-black/[0.03] dark:bg-white/[0.05]">
+                {(['28d', '365d'] as const).map((mv) => (
+                  <button
+                    key={mv}
+                    type="button"
+                    onClick={() => {
+                      setMosaicView(mv);
+                      setInspectedMosaicDay(null);
                     }}
-                  />
-                );
-              })}
+                    className={`px-2 py-1 text-[11px] font-bold rounded-md cursor-pointer transition-colors ${
+                      mosaicView === mv
+                        ? 'bg-black text-white dark:bg-white dark:text-black'
+                        : 'text-black/70 dark:text-white/75 hover:text-black dark:hover:text-white'
+                    }`}
+                  >
+                    {mv.toUpperCase()}
+                  </button>
+                ))}
+              </div>
             </div>
 
-            <div className="mt-4 pt-3 border-t border-black/15 dark:border-white/20 flex items-center justify-between text-[11px] font-mono-tabular text-black/75 dark:text-white/80">
+            {mosaicView === '28d' ? (
+              <div className="grid grid-cols-7 sm:grid-cols-14 gap-1.5">
+                {deepMetrics.heatmapDays.map((day) => {
+                  const ratio = Math.min(1, day.minutes / Math.max(30, settings.dailyGoalMinutes));
+                  const opacity =
+                    day.minutes === 0
+                      ? day.shielded
+                        ? 0.25
+                        : 0.04
+                      : ratio < 0.35
+                        ? 0.35
+                        : ratio < 0.7
+                          ? 0.68
+                          : 1;
+                  return (
+                    <button
+                      type="button"
+                      key={day.key}
+                      onMouseEnter={() => setInspectedMosaicDay(day)}
+                      onClick={() => setInspectedMosaicDay(day)}
+                      title={`${day.label}: ${formatDurationMinutes(day.minutes)} focused${day.shielded ? ' · Shielded' : ''}`}
+                      className={`aspect-square rounded-[4px] cursor-pointer transition-transform hover:scale-110 ${
+                        day.shielded
+                          ? 'border-2 border-black dark:border-white'
+                          : 'border border-black/25 dark:border-white/25'
+                      }`}
+                      style={{
+                        backgroundColor: isDark
+                          ? `rgba(255,255,255,${opacity})`
+                          : `rgba(0,0,0,${opacity})`,
+                      }}
+                    />
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="overflow-x-auto no-scrollbar pb-1">
+                <div
+                  className="grid grid-flow-col grid-rows-7 gap-[3px] min-w-[560px]"
+                  role="grid"
+                  aria-label="365-day focus mosaic"
+                >
+                  {deepMetrics.mosaic365Days.map((day) => {
+                    const ratio = Math.min(1, day.minutes / Math.max(30, settings.dailyGoalMinutes));
+                    const opacity =
+                      day.minutes === 0
+                        ? day.shielded
+                          ? 0.26
+                          : 0.05
+                        : ratio < 0.35
+                          ? 0.35
+                          : ratio < 0.7
+                            ? 0.68
+                            : 1;
+                    return (
+                      <button
+                        type="button"
+                        key={day.key}
+                        onMouseEnter={() => setInspectedMosaicDay(day)}
+                        onClick={() => setInspectedMosaicDay(day)}
+                        title={`${day.label}: ${formatDurationMinutes(day.minutes)} focused`}
+                        className={`w-[9px] h-[9px] rounded-[2px] cursor-pointer ${
+                          day.shielded
+                            ? 'ring-1 ring-black dark:ring-white'
+                            : 'border border-black/15 dark:border-white/15'
+                        }`}
+                        style={{
+                          backgroundColor: isDark
+                            ? `rgba(255,255,255,${opacity})`
+                            : `rgba(0,0,0,${opacity})`,
+                        }}
+                      />
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            <div className="mt-4 pt-3 border-t border-black/10 dark:border-white/15 flex items-center justify-between text-[11px] font-mono-tabular text-black/70 dark:text-white/75">
               <span>Less</span>
               <div className="flex items-center gap-1.5">
-                {[0.04, 0.35, 0.68, 1].map((op) => (
+                {[0.05, 0.35, 0.68, 1].map((op) => (
                   <span
                     key={op}
-                    className="w-3 h-3 rounded-[2px] border border-black/40 dark:border-white/40"
+                    className="w-3 h-3 rounded-[2px] border border-black/30 dark:border-white/30"
                     style={{
                       backgroundColor: isDark
                         ? `rgba(255,255,255,${op})`
@@ -2609,7 +3084,7 @@ export function AnalyticsPage({
         </section>
 
         {/* 6. Filterable Session Ledger */}
-        <section className="rounded-2xl border-2 border-black dark:border-white p-5 sm:p-6">
+        <section className="rounded-2xl border border-black/15 dark:border-white/20 p-5 sm:p-6">
           <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
             <div>
               <h2 className="text-base font-bold">
@@ -2707,6 +3182,11 @@ export function AnalyticsPage({
                                 ? 'Countdown'
                                 : 'Count Up'}
                           </span>
+                          {s.anchor && (
+                            <span className="text-[11px] text-black/65 dark:text-white/70 truncate max-w-[140px]">
+                              · {s.anchor}
+                            </span>
+                          )}
                           {isManual && (
                             <span className="text-[10px] font-bold uppercase opacity-70">
                               (Added)
@@ -2808,6 +3288,11 @@ export function AnalyticsPage({
                               : s.mode === 'countdown'
                                 ? 'Countdown'
                                 : 'Count Up'}
+                            {s.anchor ? (
+                              <span className="ml-2 text-black/55 dark:text-white/60">
+                                · {s.anchor}
+                              </span>
+                            ) : null}
                           </td>
                           <td className="py-2.5 pr-4 font-mono-tabular text-black/80 dark:text-white/80">
                             {typeof s.distractions === 'number' ? s.distractions : '—'}

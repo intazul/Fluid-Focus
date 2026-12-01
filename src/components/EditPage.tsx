@@ -117,7 +117,7 @@ export function EditPage({
   return (
     <div className="min-h-dvh w-full overflow-x-hidden bg-white dark:bg-black text-black dark:text-white transition-colors duration-200 flex flex-col">
       {/* Full-Screen Dedicated Edit Header (Back · Title · Reset) */}
-      <header className="border-b-2 border-black dark:border-white pt-[env(safe-area-inset-top)]">
+      <header className="sticky top-0 z-30 bg-white/90 dark:bg-black/90 backdrop-blur-md border-b border-black/15 dark:border-white/20 pt-[env(safe-area-inset-top)]">
         <div className="max-w-5xl mx-auto px-4 sm:px-8 h-16 flex items-center justify-between gap-2 sm:gap-4">
           <button
             type="button"

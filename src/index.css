@@ -5,13 +5,26 @@
   :root {
     --font-sans: 'Carlito', 'Source Sans 3', Calibri, 'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif;
     --font-mono: 'Source Sans 3', 'Carlito', Calibri, 'Segoe UI', sans-serif;
+    --mono-canvas: #ffffff;
+    --mono-ink: #000000;
+  }
+
+  html.eink {
+    --mono-canvas: #f2efe8;
+    --mono-ink: #161614;
+  }
+
+  html.dark {
+    --mono-canvas: #000000;
+    --mono-ink: #ffffff;
   }
 
   html,
   body {
     font-family: var(--font-sans);
-    background-color: #ffffff;
-    color: #000000;
+    background-color: var(--mono-canvas);
+    color: var(--mono-ink);
+    scroll-behavior: smooth;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     text-rendering: optimizeLegibility;
@@ -21,10 +34,13 @@
     padding: 0;
   }
 
-  html.dark,
-  html.dark body {
-    background-color: #000000;
-    color: #ffffff;
+  html.eink body,
+  html.eink .bg-white {
+    background-color: #f2efe8;
+  }
+
+  html.eink .text-black {
+    color: #161614;
   }
 
   ::selection {
@@ -51,6 +67,11 @@
 
 .atelier-grid-bg {
   background-image: radial-gradient(rgba(0, 0, 0, 0.085) 1px, transparent 1px);
+  background-size: 28px 28px;
+}
+
+html.eink .atelier-grid-bg {
+  background-image: radial-gradient(rgba(22, 22, 20, 0.11) 1px, transparent 1px);
   background-size: 28px 28px;
 }
 

@@ -1,10 +1,16 @@
-export type ThemeMode = 'light' | 'dark';
+export type ThemeMode = 'light' | 'dark' | 'eink';
 
 export type TimerMode = 'countdown' | 'countup';
 
 export type PhaseType = 'focus' | 'shortBreak' | 'longBreak';
 
-export type ClockFormat = 'digital' | 'analogue' | 'both';
+export type ClockFormat =
+  | 'digital'
+  | 'both'
+  | 'analogue'
+  | 'splitflap'
+  | 'chronograph'
+  | 'eclipse';
 
 export type SoundProfile = 'bell' | 'pulse' | 'double';
 
@@ -14,9 +20,12 @@ export type AmbientNoiseMode =
   | 'off'
   | 'rainBirds'
   | 'rain'
+  | 'fireplace'
+  | 'library'
+  | 'vinyl'
+  | 'clockTick'
   | 'brown'
-  | 'gamma40'
-  | 'clockTick';
+  | 'gamma40';
 
 export type AppView = 'dashboard' | 'analytics' | 'settings' | 'edit';
 
@@ -59,6 +68,7 @@ export interface PomodoroSettings {
   tickSoundEnabled: boolean;
   chimeSequencerEnabled: boolean;
   ambientNoise: AmbientNoiseMode;
+  ambientLayer2: AmbientNoiseMode;
   ambientVolume: number; // 0 to 100
   notificationsEnabled: boolean;
   wakeLockEnabled: boolean;
@@ -71,6 +81,7 @@ export interface PomodoroSettings {
   ultradianTrackerEnabled: boolean;
   ignitionEnabled: boolean;
   gracePauseEnabled: boolean;
+  holdToAbandonEnabled: boolean;
   adaptiveLadderEnabled: boolean;
   antiBurnoutEnabled: boolean;
   eclipseModeEnabled: boolean;
@@ -94,6 +105,7 @@ export interface SessionRecord {
   source?: 'timer' | 'manual';
   durationSeconds: number;
   completedAt: string;
+  anchor?: string;
   distractions?: number;
   urgeBuckets?: UrgeBuckets;
   depthRating?: DepthRating;
@@ -161,6 +173,7 @@ export const DEFAULT_SETTINGS: PomodoroSettings = {
   tickSoundEnabled: false,
   chimeSequencerEnabled: true,
   ambientNoise: 'rainBirds',
+  ambientLayer2: 'off',
   ambientVolume: 40,
   notificationsEnabled: false,
   wakeLockEnabled: true,
@@ -171,6 +184,7 @@ export const DEFAULT_SETTINGS: PomodoroSettings = {
   breathingPacerEnabled: true,
   microMovementEnabled: true,
   gracePauseEnabled: true,
+  holdToAbandonEnabled: true,
   ultradianTrackerEnabled: true,
   ignitionEnabled: true,
   adaptiveLadderEnabled: false,

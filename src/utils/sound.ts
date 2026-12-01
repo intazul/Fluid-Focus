@@ -1,12 +1,33 @@
 import { AmbientNoiseMode, SoundProfile } from '../types/pomodoro';
 
 let audioCtx: AudioContext | null = null;
-let ambientSource: AudioBufferSourceNode | null = null;
-let ambientOscillators: OscillatorNode[] = [];
-let ambientNodes: AudioNode[] = [];
-let ambientTimers: number[] = [];
-let ambientGain: GainNode | null = null;
-let activeAmbientMode: AmbientNoiseMode = 'off';
+
+interface AmbientEngineSlot {
+  sources: AudioBufferSourceNode[];
+  oscillators: OscillatorNode[];
+  nodes: AudioNode[];
+  timers: number[];
+  gain: GainNode | null;
+  mode: AmbientNoiseMode;
+}
+
+const primarySlot: AmbientEngineSlot = {
+  sources: [],
+  oscillators: [],
+  nodes: [],
+  timers: [],
+  gain: null,
+  mode: 'off',
+};
+
+const secondarySlot: AmbientEngineSlot = {
+  sources: [],
+  oscillators: [],
+  nodes: [],
+  timers: [],
+  gain: null,
+  mode: 'off',
+};
 
 function getAudioContext(): AudioContext | null {
   try {
@@ -137,27 +158,31 @@ export function playTickSound(volumePercent = 70, accent = true): void {
   }
 }
 
-export function playXpRewardChime(volumePercent = 70): void {
+export function playBreathPhaseCue(
+  stage: 'inhale' | 'hold1' | 'exhale' | 'hold2',
+  volumePercent = 55,
+): void {
   const ctx = getAudioContext();
   if (!ctx) return;
 
   try {
-    const vol = Math.max(0.01, Math.min(1, volumePercent / 100)) * 0.14;
+    const vol = Math.max(0.008, Math.min(1, volumePercent / 100)) * 0.08;
     const now = ctx.currentTime;
-    const notes = [587.33, 880, 1174.66];
-    notes.forEach((freq, idx) => {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(freq, now + idx * 0.08);
-      gain.gain.setValueAtTime(0.0001, now + idx * 0.08);
-      gain.gain.exponentialRampToValueAtTime(vol, now + idx * 0.08 + 0.02);
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + idx * 0.08 + 0.36);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(now + idx * 0.08);
-      osc.stop(now + idx * 0.08 + 0.4);
-    });
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    const freq =
+      stage === 'inhale' ? 432 : stage === 'hold1' ? 540 : stage === 'exhale' ? 324 : 288;
+
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(freq, now);
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.exponentialRampToValueAtTime(vol, now + 0.04);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.36);
+
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.4);
   } catch {
     // ignore
   }
@@ -215,17 +240,22 @@ export function playPresenceConfirmChime(volumePercent = 70): void {
   }
 }
 
-export function stopAmbientNoise(): void {
+function stopSlot(slot: AmbientEngineSlot): void {
   try {
-    ambientTimers.forEach((id) => window.clearTimeout(id));
-    ambientTimers = [];
+    slot.timers.forEach((id) => window.clearTimeout(id));
+    slot.timers = [];
 
-    if (ambientSource) {
-      ambientSource.stop();
-      ambientSource.disconnect();
-      ambientSource = null;
-    }
-    ambientOscillators.forEach((osc) => {
+    slot.sources.forEach((src) => {
+      try {
+        src.stop();
+        src.disconnect();
+      } catch {
+        // ignore
+      }
+    });
+    slot.sources = [];
+
+    slot.oscillators.forEach((osc) => {
       try {
         osc.stop();
         osc.disconnect();
@@ -233,33 +263,38 @@ export function stopAmbientNoise(): void {
         // ignore
       }
     });
-    ambientOscillators = [];
+    slot.oscillators = [];
 
-    ambientNodes.forEach((node) => {
+    slot.nodes.forEach((node) => {
       try {
         node.disconnect();
       } catch {
         // ignore
       }
     });
-    ambientNodes = [];
+    slot.nodes = [];
 
-    if (ambientGain) {
-      ambientGain.disconnect();
-      ambientGain = null;
+    if (slot.gain) {
+      slot.gain.disconnect();
+      slot.gain = null;
     }
-    activeAmbientMode = 'off';
+    slot.mode = 'off';
   } catch {
-    ambientTimers = [];
-    ambientSource = null;
-    ambientOscillators = [];
-    ambientNodes = [];
-    ambientGain = null;
-    activeAmbientMode = 'off';
+    slot.timers = [];
+    slot.sources = [];
+    slot.oscillators = [];
+    slot.nodes = [];
+    slot.gain = null;
+    slot.mode = 'off';
   }
 }
 
-function createStereoPinkRainBuffer(ctx: AudioContext, seconds = 5): AudioBuffer {
+export function stopAmbientNoise(): void {
+  stopSlot(primarySlot);
+  stopSlot(secondarySlot);
+}
+
+function createStereoPinkBuffer(ctx: AudioContext, seconds = 5, scale = 0.055): AudioBuffer {
   const length = ctx.sampleRate * seconds;
   const buffer = ctx.createBuffer(2, length, ctx.sampleRate);
 
@@ -280,11 +315,10 @@ function createStereoPinkRainBuffer(ctx: AudioContext, seconds = 5): AudioBuffer
       b3 = 0.8665 * b3 + white * 0.3104856;
       b4 = 0.55 * b4 + white * 0.5329522;
       b5 = -0.7616 * b5 - white * 0.016898;
-      data[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362) * 0.055;
+      data[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362) * scale;
       b6 = white * 0.115926;
     }
 
-    // Smooth loop boundary crossfade over 0.15s to avoid any audible click
     const fadeSamples = Math.floor(ctx.sampleRate * 0.15);
     for (let i = 0; i < fadeSamples; i++) {
       const t = i / fadeSamples;
@@ -294,6 +328,28 @@ function createStereoPinkRainBuffer(ctx: AudioContext, seconds = 5): AudioBuffer
       data[i] = startSample * t + endSample * (1 - t);
       data[endIdx] = endSample * t + startSample * (1 - t);
     }
+  }
+  return buffer;
+}
+
+function createBrownBuffer(ctx: AudioContext, seconds = 4): AudioBuffer {
+  const bufferSize = ctx.sampleRate * seconds;
+  const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+  const data = buffer.getChannelData(0);
+  let lastOut = 0;
+  for (let i = 0; i < bufferSize; i++) {
+    const white = Math.random() * 2 - 1;
+    lastOut = (lastOut + 0.02 * white) / 1.02;
+    data[i] = lastOut * 3.2;
+  }
+  const fadeSamples = Math.floor(ctx.sampleRate * 0.12);
+  for (let i = 0; i < fadeSamples; i++) {
+    const t = i / fadeSamples;
+    const endIdx = bufferSize - fadeSamples + i;
+    const s = data[i];
+    const e = data[endIdx];
+    data[i] = s * t + e * (1 - t);
+    data[endIdx] = e * t + s * (1 - t);
   }
   return buffer;
 }
@@ -340,7 +396,6 @@ function triggerForestBirdCall(ctx: AudioContext, destination: AudioNode): void 
   }
   const target = panNode ?? destination;
 
-  // Choose an organic soft forest songbird motif (thrush, wren, or distant robin)
   const motif = Math.floor(Math.random() * 3);
   const baseNotes =
     motif === 0
@@ -370,7 +425,6 @@ function triggerForestBirdCall(ctx: AudioContext, destination: AudioNode): void 
     osc.frequency.setValueAtTime(note.f0, now + note.start);
     osc.frequency.exponentialRampToValueAtTime(note.f1, now + note.start + note.dur);
 
-    // Subtle organic syrinx vibrato
     vib.type = 'sine';
     vib.frequency.setValueAtTime(22 + Math.random() * 10, now + note.start);
     vibGain.gain.setValueAtTime(45, now + note.start);
@@ -398,7 +452,6 @@ function triggerMildClockTick(
 ): void {
   const now = ctx.currentTime;
 
-  // Mild damped analog escapement click (alternating warm tick & softer tock)
   const bodyOsc = ctx.createOscillator();
   const bodyGain = ctx.createGain();
   bodyOsc.type = 'triangle';
@@ -430,14 +483,128 @@ function triggerMildClockTick(
   clickOsc.stop(now + 0.024);
 }
 
-export function syncAmbientNoise(
+function triggerFireplaceEmber(ctx: AudioContext, destination: AudioNode): void {
+  const now = ctx.currentTime;
+  const len = Math.floor(ctx.sampleRate * (0.012 + Math.random() * 0.022));
+  const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+  const data = buf.getChannelData(0);
+  for (let i = 0; i < len; i++) {
+    const env = Math.pow(1 - i / len, 2.4);
+    data[i] = (Math.random() * 2 - 1) * env;
+  }
+
+  const src = ctx.createBufferSource();
+  src.buffer = buf;
+
+  const bp = ctx.createBiquadFilter();
+  bp.type = 'bandpass';
+  bp.frequency.value = 1200 + Math.random() * 2800;
+  bp.Q.value = 1.8;
+
+  const popGain = ctx.createGain();
+  popGain.gain.value = 0.09 + Math.random() * 0.14;
+
+  if (typeof ctx.createStereoPanner === 'function') {
+    const pan = ctx.createStereoPanner();
+    pan.pan.value = Math.random() * 1.2 - 0.6;
+    src.connect(bp);
+    bp.connect(popGain);
+    popGain.connect(pan);
+    pan.connect(destination);
+  } else {
+    src.connect(bp);
+    bp.connect(popGain);
+    popGain.connect(destination);
+  }
+
+  src.start(now);
+}
+
+function triggerVinylDustTick(ctx: AudioContext, destination: AudioNode): void {
+  const now = ctx.currentTime;
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  osc.type = 'triangle';
+  osc.frequency.setValueAtTime(1900 + Math.random() * 2200, now);
+  osc.frequency.exponentialRampToValueAtTime(700, now + 0.008);
+
+  const amp = 0.02 + Math.random() * 0.035;
+  gain.gain.setValueAtTime(0.0001, now);
+  gain.gain.linearRampToValueAtTime(amp, now + 0.001);
+  gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.01);
+
+  osc.connect(gain);
+  gain.connect(destination);
+  osc.start(now);
+  osc.stop(now + 0.014);
+}
+
+function triggerLibraryPageTurn(ctx: AudioContext, destination: AudioNode): void {
+  const now = ctx.currentTime;
+  const len = Math.floor(ctx.sampleRate * 0.24);
+  const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+  const data = buf.getChannelData(0);
+  for (let i = 0; i < len; i++) {
+    const env = Math.sin((i / len) * Math.PI);
+    data[i] = (Math.random() * 2 - 1) * env * 0.25;
+  }
+
+  const src = ctx.createBufferSource();
+  src.buffer = buf;
+
+  const bp = ctx.createBiquadFilter();
+  bp.type = 'bandpass';
+  bp.frequency.value = 1850;
+  bp.Q.value = 1.2;
+
+  const gain = ctx.createGain();
+  gain.gain.value = 0.08;
+
+  if (typeof ctx.createStereoPanner === 'function') {
+    const pan = ctx.createStereoPanner();
+    pan.pan.value = Math.random() * 1.1 - 0.55;
+    src.connect(bp);
+    bp.connect(gain);
+    gain.connect(pan);
+    pan.connect(destination);
+  } else {
+    src.connect(bp);
+    bp.connect(gain);
+    gain.connect(destination);
+  }
+
+  src.start(now);
+}
+
+function computeTargetGain(mode: AmbientNoiseMode, volumePercent: number, scale = 1): number {
+  const norm = Math.max(0.005, Math.min(1, volumePercent / 100));
+  const base =
+    mode === 'gamma40'
+      ? 0.065
+      : mode === 'rainBirds'
+        ? 0.24
+        : mode === 'clockTick'
+          ? 0.22
+          : mode === 'fireplace'
+            ? 0.23
+            : mode === 'vinyl'
+              ? 0.17
+              : mode === 'library'
+                ? 0.19
+                : 0.16;
+  return norm * base * scale;
+}
+
+function syncSlot(
+  slot: AmbientEngineSlot,
   mode: AmbientNoiseMode,
   isRunning: boolean,
-  volumePercent = 40,
+  volumePercent: number,
+  layerScale = 1,
 ): void {
   if (!isRunning || mode === 'off') {
-    if (activeAmbientMode !== 'off') {
-      stopAmbientNoise();
+    if (slot.mode !== 'off') {
+      stopSlot(slot);
     }
     return;
   }
@@ -445,21 +612,14 @@ export function syncAmbientNoise(
   const ctx = getAudioContext();
   if (!ctx) return;
 
-  const targetGain =
-    mode === 'gamma40'
-      ? Math.max(0.005, Math.min(1, volumePercent / 100)) * 0.065
-      : mode === 'rainBirds'
-        ? Math.max(0.01, Math.min(1, volumePercent / 100)) * 0.24
-        : mode === 'clockTick'
-          ? Math.max(0.01, Math.min(1, volumePercent / 100)) * 0.22
-          : Math.max(0.005, Math.min(1, volumePercent / 100)) * 0.16;
+  const targetGain = computeTargetGain(mode, volumePercent, layerScale);
 
-  if (activeAmbientMode === mode && ambientGain) {
-    ambientGain.gain.setTargetAtTime(targetGain, ctx.currentTime, 0.08);
+  if (slot.mode === mode && slot.gain) {
+    slot.gain.gain.setTargetAtTime(targetGain, ctx.currentTime, 0.08);
     return;
   }
 
-  stopAmbientNoise();
+  stopSlot(slot);
 
   try {
     const gain = ctx.createGain();
@@ -474,19 +634,18 @@ export function syncAmbientNoise(
       tickFilter.Q.value = 0.5;
       tickFilter.connect(gain);
 
-      ambientNodes.push(tickFilter);
-      ambientGain = gain;
-      activeAmbientMode = mode;
+      slot.nodes.push(tickFilter);
+      slot.gain = gain;
+      slot.mode = mode;
 
       let beatIndex = 0;
       const scheduleTick = () => {
-        if (activeAmbientMode !== 'clockTick') return;
+        if (slot.mode !== 'clockTick') return;
         triggerMildClockTick(ctx, tickFilter, beatIndex % 2 === 1);
         beatIndex += 1;
         const id = window.setTimeout(scheduleTick, 1000);
-        ambientTimers.push(id);
+        slot.timers.push(id);
       };
-      // Trigger immediately with soft warm envelope and continue every 1s
       gain.gain.cancelScheduledValues(ctx.currentTime);
       gain.gain.setValueAtTime(targetGain, ctx.currentTime);
       scheduleTick();
@@ -510,7 +669,7 @@ export function syncAmbientNoise(
         oscR.connect(panR);
         panL.connect(gain);
         panR.connect(gain);
-        ambientNodes.push(panL, panR);
+        slot.nodes.push(panL, panR);
       } else {
         oscL.connect(gain);
         oscR.connect(gain);
@@ -518,16 +677,105 @@ export function syncAmbientNoise(
 
       oscL.start();
       oscR.start();
-      ambientOscillators.push(oscL, oscR);
-      ambientGain = gain;
-      activeAmbientMode = mode;
+      slot.oscillators.push(oscL, oscR);
+      slot.gain = gain;
+      slot.mode = mode;
+      return;
+    }
+
+    if (mode === 'fireplace') {
+      const rumbleSrc = ctx.createBufferSource();
+      rumbleSrc.buffer = createBrownBuffer(ctx, 4);
+      rumbleSrc.loop = true;
+
+      const rumbleFilter = ctx.createBiquadFilter();
+      rumbleFilter.type = 'lowpass';
+      rumbleFilter.frequency.value = 210;
+
+      const rumbleGain = ctx.createGain();
+      rumbleGain.gain.value = 0.72;
+
+      rumbleSrc.connect(rumbleFilter);
+      rumbleFilter.connect(rumbleGain);
+      rumbleGain.connect(gain);
+      rumbleSrc.start();
+
+      slot.sources.push(rumbleSrc);
+      slot.nodes.push(rumbleFilter, rumbleGain);
+      slot.gain = gain;
+      slot.mode = mode;
+
+      triggerFireplaceEmber(ctx, gain);
+      const scheduleEmber = () => {
+        if (slot.mode !== 'fireplace') return;
+        triggerFireplaceEmber(ctx, gain);
+        const id = window.setTimeout(scheduleEmber, 120 + Math.random() * 520);
+        slot.timers.push(id);
+      };
+      slot.timers.push(window.setTimeout(scheduleEmber, 180));
+      return;
+    }
+
+    if (mode === 'vinyl') {
+      const warmSrc = ctx.createBufferSource();
+      warmSrc.buffer = createStereoPinkBuffer(ctx, 4, 0.032);
+      warmSrc.loop = true;
+
+      const warmLp = ctx.createBiquadFilter();
+      warmLp.type = 'lowpass';
+      warmLp.frequency.value = 640;
+
+      warmSrc.connect(warmLp);
+      warmLp.connect(gain);
+      warmSrc.start();
+
+      slot.sources.push(warmSrc);
+      slot.nodes.push(warmLp);
+      slot.gain = gain;
+      slot.mode = mode;
+
+      triggerVinylDustTick(ctx, gain);
+      const scheduleDust = () => {
+        if (slot.mode !== 'vinyl') return;
+        triggerVinylDustTick(ctx, gain);
+        const id = window.setTimeout(scheduleDust, 95 + Math.random() * 440);
+        slot.timers.push(id);
+      };
+      slot.timers.push(window.setTimeout(scheduleDust, 140));
+      return;
+    }
+
+    if (mode === 'library') {
+      const roomSrc = ctx.createBufferSource();
+      roomSrc.buffer = createStereoPinkBuffer(ctx, 5, 0.04);
+      roomSrc.loop = true;
+
+      const roomLp = ctx.createBiquadFilter();
+      roomLp.type = 'lowpass';
+      roomLp.frequency.value = 460;
+
+      roomSrc.connect(roomLp);
+      roomLp.connect(gain);
+      roomSrc.start();
+
+      slot.sources.push(roomSrc);
+      slot.nodes.push(roomLp);
+      slot.gain = gain;
+      slot.mode = mode;
+
+      const schedulePage = () => {
+        if (slot.mode !== 'library') return;
+        triggerLibraryPageTurn(ctx, gain);
+        const id = window.setTimeout(schedulePage, 2800 + Math.random() * 4800);
+        slot.timers.push(id);
+      };
+      slot.timers.push(window.setTimeout(schedulePage, 900));
       return;
     }
 
     if (mode === 'rainBirds') {
-      // 1. Lush stereo rainfall bed
       const rainSource = ctx.createBufferSource();
-      rainSource.buffer = createStereoPinkRainBuffer(ctx, 5);
+      rainSource.buffer = createStereoPinkBuffer(ctx, 5);
       rainSource.loop = true;
 
       const rainLowpass = ctx.createBiquadFilter();
@@ -549,7 +797,6 @@ export function syncAmbientNoise(
       rainBedGain.connect(gain);
       rainSource.start();
 
-      // 2. Soft harmonic background music pad (warm Fmaj9 breathing drone)
       const padBus = ctx.createGain();
       padBus.gain.value = 0.048;
 
@@ -560,14 +807,14 @@ export function syncAmbientNoise(
       const lfo = ctx.createOscillator();
       const lfoGain = ctx.createGain();
       lfo.type = 'sine';
-      lfo.frequency.value = 0.08; // gentle 12.5s breathing swell
+      lfo.frequency.value = 0.08;
       lfoGain.gain.value = 0.022;
       lfo.connect(lfoGain);
       lfoGain.connect(padBus.gain);
       lfo.start();
-      ambientOscillators.push(lfo);
+      slot.oscillators.push(lfo);
 
-      const chordFreqs = [174.61, 261.63, 329.63, 392.0]; // F3, C4, E4, G4
+      const chordFreqs = [174.61, 261.63, 329.63, 392.0];
       chordFreqs.forEach((freq, idx) => {
         const osc = ctx.createOscillator();
         const voiceGain = ctx.createGain();
@@ -577,14 +824,13 @@ export function syncAmbientNoise(
         osc.connect(voiceGain);
         voiceGain.connect(padFilter);
         osc.start();
-        ambientOscillators.push(osc);
-        ambientNodes.push(voiceGain);
+        slot.oscillators.push(osc);
+        slot.nodes.push(voiceGain);
       });
 
       padFilter.connect(padBus);
       padBus.connect(gain);
 
-      // 3. Soft forest echo bus for birdsong & raindrops
       const natureBus = ctx.createGain();
       natureBus.gain.value = 0.85;
 
@@ -607,7 +853,8 @@ export function syncAmbientNoise(
       echoDelay.connect(echoWet);
       echoWet.connect(gain);
 
-      ambientNodes.push(
+      slot.sources.push(rainSource);
+      slot.nodes.push(
         rainLowpass,
         rainWarmth,
         rainBedGain,
@@ -620,95 +867,71 @@ export function syncAmbientNoise(
         echoFeedback,
         echoWet,
       );
-      ambientSource = rainSource;
-      ambientGain = gain;
-      activeAmbientMode = mode;
+      slot.gain = gain;
+      slot.mode = mode;
 
-      // Play an immediate gentle bird motif & droplet so preview/start feels alive right away
       triggerSoftRaindrop(ctx, natureBus);
-      const introBirdTimer = window.setTimeout(() => {
-        if (activeAmbientMode === 'rainBirds') {
-          triggerForestBirdCall(ctx, natureBus);
-        }
-      }, 450);
-      ambientTimers.push(introBirdTimer);
+      slot.timers.push(
+        window.setTimeout(() => {
+          if (slot.mode === 'rainBirds') {
+            triggerForestBirdCall(ctx, natureBus);
+          }
+        }, 450),
+      );
 
       const scheduleDrop = () => {
-        if (activeAmbientMode !== 'rainBirds') return;
+        if (slot.mode !== 'rainBirds') return;
         triggerSoftRaindrop(ctx, natureBus);
         const id = window.setTimeout(scheduleDrop, 160 + Math.random() * 340);
-        ambientTimers.push(id);
+        slot.timers.push(id);
       };
-      const firstDropTimer = window.setTimeout(scheduleDrop, 260);
-      ambientTimers.push(firstDropTimer);
+      slot.timers.push(window.setTimeout(scheduleDrop, 260));
 
       const scheduleBird = () => {
-        if (activeAmbientMode !== 'rainBirds') return;
+        if (slot.mode !== 'rainBirds') return;
         triggerForestBirdCall(ctx, natureBus);
         const id = window.setTimeout(scheduleBird, 2400 + Math.random() * 3600);
-        ambientTimers.push(id);
+        slot.timers.push(id);
       };
-      const firstBirdTimer = window.setTimeout(scheduleBird, 2600);
-      ambientTimers.push(firstBirdTimer);
-
+      slot.timers.push(window.setTimeout(scheduleBird, 2600));
       return;
     }
 
-    const bufferSize = ctx.sampleRate * 3;
-    const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
-    const data = buffer.getChannelData(0);
-
-    if (mode === 'brown') {
-      let lastOut = 0;
-      for (let i = 0; i < bufferSize; i++) {
-        const white = Math.random() * 2 - 1;
-        lastOut = (lastOut + 0.02 * white) / 1.02;
-        data[i] = lastOut * 3.2;
-      }
-    } else {
-      let b0 = 0;
-      let b1 = 0;
-      let b2 = 0;
-      let b3 = 0;
-      let b4 = 0;
-      let b5 = 0;
-      let b6 = 0;
-      for (let i = 0; i < bufferSize; i++) {
-        const white = Math.random() * 2 - 1;
-        b0 = 0.99886 * b0 + white * 0.0555179;
-        b1 = 0.99332 * b1 + white * 0.0750759;
-        b2 = 0.969 * b2 + white * 0.153852;
-        b3 = 0.8665 * b3 + white * 0.3104856;
-        b4 = 0.55 * b4 + white * 0.5329522;
-        b5 = -0.7616 * b5 - white * 0.016898;
-        data[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362) * 0.06;
-        b6 = white * 0.115926;
-      }
-    }
-
+    // Rain or Brown Noise
     const source = ctx.createBufferSource();
-    source.buffer = buffer;
-    source.loop = true;
-
     const filter = ctx.createBiquadFilter();
     if (mode === 'brown') {
+      source.buffer = createBrownBuffer(ctx, 3);
       filter.type = 'lowpass';
       filter.frequency.value = 340;
     } else {
+      source.buffer = createStereoPinkBuffer(ctx, 4, 0.06);
       filter.type = 'bandpass';
       filter.frequency.value = 950;
       filter.Q.value = 0.45;
     }
+    source.loop = true;
 
     source.connect(filter);
     filter.connect(gain);
     source.start();
 
-    ambientNodes.push(filter);
-    ambientSource = source;
-    ambientGain = gain;
-    activeAmbientMode = mode;
+    slot.nodes.push(filter);
+    slot.sources.push(source);
+    slot.gain = gain;
+    slot.mode = mode;
   } catch {
-    stopAmbientNoise();
+    stopSlot(slot);
   }
+}
+
+export function syncAmbientNoise(
+  mode: AmbientNoiseMode,
+  isRunning: boolean,
+  volumePercent = 40,
+  layer2: AmbientNoiseMode = 'off',
+): void {
+  syncSlot(primarySlot, mode, isRunning, volumePercent, 1);
+  const effectiveLayer2 = layer2 !== 'off' && layer2 !== mode ? layer2 : 'off';
+  syncSlot(secondarySlot, effectiveLayer2, isRunning, volumePercent, 0.65);
 }
