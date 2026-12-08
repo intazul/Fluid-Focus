@@ -879,7 +879,6 @@ export function ClockDisplay({
   isRunning,
   isIgnition,
   onToggleRun,
-  onScrubMinutes,
   resetNonce,
   displaySeconds,
   elapsedSeconds,
@@ -953,12 +952,10 @@ export function ClockDisplay({
   const [radialPulseScale, setRadialPulseScale] = useState(1);
   const [rippleKey, setRippleKey] = useState(0);
   const [swipeDir, setSwipeDir] = useState<1 | -1>(1);
-  const [isScrubbingCrown, setIsScrubbingCrown] = useState(false);
   const [pixelShift, setPixelShift] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const lastMilestoneRef = useRef<number>(0);
   const pointerStartRef = useRef<{ x: number; y: number } | null>(null);
   const didSwipeRef = useRef(false);
-  const crownDragRef = useRef<{ lastY: number; accum: number } | null>(null);
 
   // Subtle OLED burn-in pixel shift while active in OLED mode
   useEffect(() => {
@@ -1002,37 +999,6 @@ export function ClockDisplay({
       return;
     }
     onToggleRun();
-  };
-
-  const canScrubCrown = Boolean(onScrubMinutes) && !isRunning && !isIgnition && elapsedSeconds < 1;
-
-  const handleCrownPointerDown = (e: React.PointerEvent) => {
-    if (!canScrubCrown) return;
-    e.stopPropagation();
-    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-    crownDragRef.current = { lastY: e.clientY, accum: 0 };
-    setIsScrubbingCrown(true);
-  };
-
-  const handleCrownPointerMove = (e: React.PointerEvent) => {
-    if (!crownDragRef.current || !onScrubMinutes) return;
-    e.stopPropagation();
-    const dy = crownDragRef.current.lastY - e.clientY;
-    crownDragRef.current.lastY = e.clientY;
-    crownDragRef.current.accum += dy;
-    const stepPx = 14;
-    if (Math.abs(crownDragRef.current.accum) >= stepPx) {
-      const steps = Math.trunc(crownDragRef.current.accum / stepPx);
-      crownDragRef.current.accum -= steps * stepPx;
-      onScrubMinutes(steps);
-    }
-  };
-
-  const handleCrownPointerUp = (e: React.PointerEvent) => {
-    if (!crownDragRef.current) return;
-    e.stopPropagation();
-    crownDragRef.current = null;
-    setIsScrubbingCrown(false);
   };
 
   useEffect(() => {
@@ -1252,7 +1218,6 @@ export function ClockDisplay({
         </div>
         <span className="text-[10px] font-semibold tracking-wider uppercase text-black/45 dark:text-white/50">
           {FORMAT_LABELS[format]}
-          {canScrubCrown ? ' · Drag Crown to Wind' : ''}
         </span>
       </div>
     );
@@ -1380,27 +1345,6 @@ export function ClockDisplay({
               </div>
             </motion.button>
           </AnimatePresence>
-
-          {/* Vertical Watchmaker Crown Scrubber (Right Edge when Paused) */}
-          {canScrubCrown && !isOledDimmed && (
-            <div
-              onPointerDown={handleCrownPointerDown}
-              onPointerMove={handleCrownPointerMove}
-              onPointerUp={handleCrownPointerUp}
-              onPointerCancel={handleCrownPointerUp}
-              title="Drag vertically to wind session minutes"
-              aria-label="Wind session minutes"
-              className={`ml-1 sm:ml-3 touch-none cursor-ns-resize flex flex-col items-center justify-center gap-1 px-1.5 py-3 rounded-xl border transition-all ${
-                isScrubbingCrown
-                  ? 'border-black dark:border-white bg-black text-white dark:bg-white dark:text-black scale-110'
-                  : 'border-black/25 dark:border-white/30 bg-white/80 dark:bg-black/80 hover:border-black dark:hover:border-white'
-              }`}
-            >
-              {[0, 1, 2, 3, 4].map((line) => (
-                <span key={line} className="w-3 h-[1.5px] bg-current opacity-85" />
-              ))}
-            </div>
-          )}
         </div>
         {renderFormatSwitcherDots()}
       </div>
@@ -1814,27 +1758,6 @@ export function ClockDisplay({
             </svg>
           </motion.button>
         </AnimatePresence>
-
-        {/* Tactile 3 o'clock Watchmaker Crown Handle (drag vertically to wind minutes when paused) */}
-        {canScrubCrown && !isOledDimmed && (
-          <div
-            onPointerDown={handleCrownPointerDown}
-            onPointerMove={handleCrownPointerMove}
-            onPointerUp={handleCrownPointerUp}
-            onPointerCancel={handleCrownPointerUp}
-            title="Drag vertically to wind session minutes"
-            aria-label="Wind session minutes"
-            className={`ml-0.5 sm:ml-2 touch-none cursor-ns-resize flex flex-col items-center justify-center gap-1 px-1.5 py-3 rounded-xl border transition-all ${
-              isScrubbingCrown
-                ? 'border-black dark:border-white bg-black text-white dark:bg-white dark:text-black scale-110'
-                : 'border-black/25 dark:border-white/30 bg-white/85 dark:bg-black/85 hover:border-black dark:hover:border-white'
-            }`}
-          >
-            {[0, 1, 2, 3, 4].map((line) => (
-              <span key={line} className="w-3 h-[1.5px] bg-current opacity-85" />
-            ))}
-          </div>
-        )}
       </div>
 
       {(format === 'analogue' || format === 'chronograph') && showDialCaption && (
