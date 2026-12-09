@@ -32,7 +32,7 @@ interface AnalyticsPageProps {
   xpState: XpState;
   currentDayKey?: string;
   onActivateStreakShield?: (targetDayKey: string) => void;
-  onAddStudiedSession?: (minutes: number, completedAtIso: string) => void;
+  onAddStudiedSession?: (minutes: number, completedAtIso: string, anchorNote?: string) => void;
   onDeleteSession?: (sessionId: string) => void;
   onNavigate: (view: AppView) => void;
   onClearHistory: () => void;
@@ -147,7 +147,16 @@ export function AnalyticsPage({
     const d = new Date();
     return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
   });
+  const [studiedNote, setStudiedNote] = useState('');
   const [studiedFeedback, setStudiedFeedback] = useState<string | null>(null);
+  const addStudiedSectionRef = useRef<HTMLDivElement>(null);
+
+  const openAddStudiedPanel = () => {
+    setShowAddStudied(true);
+    window.requestAnimationFrame(() => {
+      addStudiedSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
+  };
 
   useEffect(() => {
     if (currentDayKey) {
@@ -944,8 +953,9 @@ export function AnalyticsPage({
     const timePart = studiedTime || '12:00';
     const parsed = new Date(`${datePart}T${timePart}:00`);
     const iso = Number.isNaN(parsed.getTime()) ? new Date().toISOString() : parsed.toISOString();
-    onAddStudiedSession(cleanMin, iso);
+    onAddStudiedSession(cleanMin, iso, studiedNote);
     setShowAddStudied(false);
+    setStudiedNote('');
     setStudiedFeedback(`Added ${formatDurationMinutes(cleanMin)}`);
     window.setTimeout(() => setStudiedFeedback(null), 2600);
   };
@@ -1162,19 +1172,29 @@ export function AnalyticsPage({
           </h1>
 
           <div className="flex items-center gap-2 shrink-0">
+            {onAddStudiedSession && (
+              <button
+                type="button"
+                onClick={openAddStudiedPanel}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 sm:py-2 text-xs font-bold rounded-lg ${bwSolidBtn}`}
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Add Time</span>
+              </button>
+            )}
             <button
               type="button"
               disabled={sessions.length === 0}
               onClick={handleExportCsv}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 sm:py-2 text-xs font-bold rounded-lg disabled:opacity-35 disabled:cursor-not-allowed ${bwSolidBtn}`}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 sm:py-2 text-xs font-bold rounded-lg disabled:opacity-35 disabled:cursor-not-allowed ${bwOptionBtn(false)}`}
             >
               <Download className="w-3.5 h-3.5" />
-              <span>Export CSV</span>
+              <span className="hidden sm:inline">Export CSV</span>
             </button>
             <button
               type="button"
               onClick={() => window.print()}
-              className={`hidden sm:inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold rounded-lg ${bwSolidBtn}`}
+              className={`hidden sm:inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold rounded-lg ${bwOptionBtn(false)}`}
             >
               <Printer className="w-3.5 h-3.5" />
               <span>Print</span>
@@ -1356,12 +1376,12 @@ export function AnalyticsPage({
                   whileHover={{ scale: 1.03 }}
                   whileTap={{ scale: 0.96 }}
                   onClick={() => setShowAddStudied((prev) => !prev)}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-xl ${
+                  className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold rounded-xl ${
                     showAddStudied ? bwOptionBtn(false) : bwSolidBtn
                   }`}
                 >
                   <Plus className="w-3.5 h-3.5" />
-                  <span>{showAddStudied ? 'Close Form' : 'Add Studied Time'}</span>
+                  <span>{showAddStudied ? 'Close Form' : 'Add Time'}</span>
                 </motion.button>
               )}
             </div>
@@ -1414,113 +1434,113 @@ export function AnalyticsPage({
             )}
           </AnimatePresence>
 
-          <AnimatePresence initial={false}>
-            {showAddStudied && onAddStudiedSession && (
-              <motion.div
-                initial={{ opacity: 0, height: 0 }}
-                animate={{ opacity: 1, height: 'auto' }}
-                exit={{ opacity: 0, height: 0 }}
-                transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
-                className="overflow-hidden"
-              >
-                <div className="rounded-xl border-2 border-black dark:border-white p-4 space-y-4 bg-white dark:bg-black">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <h3 className="text-sm font-bold">Add Already Studied Time</h3>
-                      <p className="text-xs text-black/75 dark:text-white/80">
-                        Stacks directly onto your measured focus bars in the chart.
-                      </p>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {[15, 30, 45, 60, 90, 120].map((preset) => (
-                        <button
-                          key={preset}
-                          type="button"
-                          onClick={() => setStudiedMinutes(preset)}
-                          className={`px-2.5 py-1 text-xs rounded-lg font-mono-tabular ${bwOptionBtn(
-                            studiedMinutes === preset,
-                          )}`}
-                        >
-                          {formatDurationMinutes(preset)}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
-                    <div>
-                      <label className="block text-[11px] font-bold uppercase tracking-wider mb-1.5">
-                        Duration ({formatDurationMinutes(studiedMinutes)})
-                      </label>
-                      <div className="flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          aria-label="Decrease studied minutes"
-                          onClick={() => setStudiedMinutes((v) => Math.max(1, v - 5))}
-                          className={`w-9 h-9 inline-flex items-center justify-center rounded-lg ${bwSolidBtn}`}
-                        >
-                          <Minus className="w-3.5 h-3.5" />
-                        </button>
-                        <input
-                          type="number"
-                          min={1}
-                          max={720}
-                          value={studiedMinutes}
-                          onChange={(e) =>
-                            setStudiedMinutes(
-                              Math.max(1, Math.min(720, Number(e.target.value) || 1)),
-                            )
-                          }
-                          className="min-w-0 flex-1 h-9 px-2.5 rounded-lg border-2 border-black dark:border-white bg-white dark:bg-black text-black dark:text-white text-center text-sm font-bold font-mono-tabular"
-                        />
-                        <button
-                          type="button"
-                          aria-label="Increase studied minutes"
-                          onClick={() => setStudiedMinutes((v) => Math.min(720, v + 5))}
-                          className={`w-9 h-9 inline-flex items-center justify-center rounded-lg ${bwSolidBtn}`}
-                        >
-                          <Plus className="w-3.5 h-3.5" />
-                        </button>
+          <div ref={addStudiedSectionRef}>
+            <AnimatePresence initial={false}>
+              {showAddStudied && onAddStudiedSession && (
+                <motion.div
+                  initial={{ opacity: 0, height: 0 }}
+                  animate={{ opacity: 1, height: 'auto' }}
+                  exit={{ opacity: 0, height: 0 }}
+                  transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
+                  className="overflow-hidden"
+                >
+                  <div className="rounded-xl border-2 border-black dark:border-white p-4 space-y-4 bg-white dark:bg-black">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h3 className="text-sm font-bold">Add Already Studied Time</h3>
+                        <p className="text-xs text-black/75 dark:text-white/80">
+                          Stacks directly onto your measured focus bars in the chart.
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {[15, 30, 45, 60, 90, 120].map((preset) => (
+                          <button
+                            key={preset}
+                            type="button"
+                            onClick={() => setStudiedMinutes(preset)}
+                            className={`px-2.5 py-1 text-xs rounded-lg font-mono-tabular ${bwOptionBtn(
+                              studiedMinutes === preset,
+                            )}`}
+                          >
+                            +{formatDurationMinutes(preset)}
+                          </button>
+                        ))}
                       </div>
                     </div>
 
-                    <div>
-                      <div className="flex items-center justify-between mb-1.5">
-                        <label className="text-[11px] font-bold uppercase tracking-wider">
-                          Date
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-end">
+                      <div>
+                        <label className="block text-[11px] font-bold uppercase tracking-wider mb-1.5">
+                          Duration ({formatDurationMinutes(studiedMinutes)})
                         </label>
-                        <div className="flex items-center gap-2 text-[11px] font-bold">
+                        <div className="flex items-center gap-1.5">
                           <button
                             type="button"
-                            onClick={() => setStudiedDate(toDayKey(new Date()))}
-                            className="underline cursor-pointer"
+                            aria-label="Decrease studied minutes"
+                            onClick={() => setStudiedMinutes((v) => Math.max(1, v - 5))}
+                            className={`w-9 h-9 inline-flex items-center justify-center rounded-lg ${bwSolidBtn}`}
                           >
-                            Today
+                            <Minus className="w-3.5 h-3.5" />
                           </button>
+                          <input
+                            type="number"
+                            min={1}
+                            max={720}
+                            value={studiedMinutes}
+                            onChange={(e) =>
+                              setStudiedMinutes(
+                                Math.max(1, Math.min(720, Number(e.target.value) || 1)),
+                              )
+                            }
+                            className="min-w-0 flex-1 h-9 px-2.5 rounded-lg border-2 border-black dark:border-white bg-white dark:bg-black text-black dark:text-white text-center text-sm font-bold font-mono-tabular"
+                          />
                           <button
                             type="button"
-                            onClick={() => {
-                              const y = new Date();
-                              y.setDate(y.getDate() - 1);
-                              setStudiedDate(toDayKey(y));
-                            }}
-                            className="underline cursor-pointer"
+                            aria-label="Increase studied minutes"
+                            onClick={() => setStudiedMinutes((v) => Math.min(720, v + 5))}
+                            className={`w-9 h-9 inline-flex items-center justify-center rounded-lg ${bwSolidBtn}`}
                           >
-                            Yesterday
+                            <Plus className="w-3.5 h-3.5" />
                           </button>
                         </div>
                       </div>
-                      <input
-                        type="date"
-                        value={studiedDate}
-                        max={toDayKey(new Date())}
-                        onChange={(e) => setStudiedDate(e.target.value)}
-                        className="w-full h-9 px-2.5 rounded-lg border-2 border-black dark:border-white bg-white dark:bg-black text-black dark:text-white text-xs font-bold font-mono-tabular"
-                      />
-                    </div>
 
-                    <div className="flex flex-wrap items-end gap-2">
-                      <div className="flex-1 min-w-[110px]">
+                      <div>
+                        <div className="flex items-center justify-between mb-1.5">
+                          <label className="text-[11px] font-bold uppercase tracking-wider">
+                            Date
+                          </label>
+                          <div className="flex items-center gap-2 text-[11px] font-bold">
+                            <button
+                              type="button"
+                              onClick={() => setStudiedDate(toDayKey(new Date()))}
+                              className="underline cursor-pointer"
+                            >
+                              Today
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const y = new Date();
+                                y.setDate(y.getDate() - 1);
+                                setStudiedDate(toDayKey(y));
+                              }}
+                              className="underline cursor-pointer"
+                            >
+                              Yesterday
+                            </button>
+                          </div>
+                        </div>
+                        <input
+                          type="date"
+                          value={studiedDate}
+                          max={toDayKey(new Date())}
+                          onChange={(e) => setStudiedDate(e.target.value)}
+                          className="w-full h-9 px-2.5 rounded-lg border-2 border-black dark:border-white bg-white dark:bg-black text-black dark:text-white text-xs font-bold font-mono-tabular"
+                        />
+                      </div>
+
+                      <div>
                         <label className="block text-[11px] font-bold uppercase tracking-wider mb-1.5">
                           Time
                         </label>
@@ -1531,19 +1551,35 @@ export function AnalyticsPage({
                           className="w-full h-9 px-2.5 rounded-lg border-2 border-black dark:border-white bg-white dark:bg-black text-black dark:text-white text-xs font-bold font-mono-tabular"
                         />
                       </div>
-                      <button
-                        type="button"
-                        onClick={handleSubmitStudiedTime}
-                        className={`h-9 px-4 text-xs font-bold rounded-lg ${bwSolidBtn}`}
-                      >
-                        Add to Chart
-                      </button>
+
+                      <div className="flex items-end gap-2">
+                        <div className="flex-1 min-w-0">
+                          <label className="block text-[11px] font-bold uppercase tracking-wider mb-1.5">
+                            Note (Optional)
+                          </label>
+                          <input
+                            type="text"
+                            maxLength={48}
+                            value={studiedNote}
+                            onChange={(e) => setStudiedNote(e.target.value)}
+                            placeholder="e.g. Reading"
+                            className="w-full h-9 px-2.5 rounded-lg border-2 border-black dark:border-white bg-white dark:bg-black text-black dark:text-white text-xs font-semibold"
+                          />
+                        </div>
+                        <button
+                          type="button"
+                          onClick={handleSubmitStudiedTime}
+                          className={`h-9 px-4 text-xs font-bold rounded-lg ${bwSolidBtn}`}
+                        >
+                          Add
+                        </button>
+                      </div>
                     </div>
                   </div>
-                </div>
-              </motion.div>
-            )}
-          </AnimatePresence>
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </div>
 
           <div ref={chartContainerRef} className="relative w-full space-y-5">
             {/* A. BAR CHART */}
@@ -2233,8 +2269,33 @@ export function AnalyticsPage({
               <span className="text-xs font-bold uppercase tracking-wider opacity-85">
                 Today&apos;s Studied
               </span>
-              {deepMetrics.todayVsYesterdayPct !== null && (
-                <span className="text-[11px] font-bold font-mono-tabular opacity-90">
+              {onAddStudiedSession ? (
+                <button
+                  type="button"
+                  onClick={openAddStudiedPanel}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-current/40 text-[10px] font-bold hover:bg-white hover:text-black dark:hover:bg-black dark:hover:text-white transition-colors cursor-pointer"
+                >
+                  <Plus className="w-3 h-3" />
+                  <span>Add</span>
+                </button>
+              ) : (
+                deepMetrics.todayVsYesterdayPct !== null && (
+                  <span className="text-[11px] font-bold font-mono-tabular opacity-90">
+                    {deepMetrics.todayVsYesterdayPct > 0
+                      ? `▲ +${deepMetrics.todayVsYesterdayPct}%`
+                      : deepMetrics.todayVsYesterdayPct < 0
+                        ? `▼ ${deepMetrics.todayVsYesterdayPct}%`
+                        : '0%'}
+                  </span>
+                )
+              )}
+            </div>
+            <div className="flex items-baseline justify-between gap-2">
+              <div className="text-3xl sm:text-4xl font-bold font-mono-tabular">
+                {formatDurationMinutes(deepMetrics.todayFocusMinutes)}
+              </div>
+              {onAddStudiedSession && deepMetrics.todayVsYesterdayPct !== null && (
+                <span className="text-[11px] font-bold font-mono-tabular opacity-85">
                   {deepMetrics.todayVsYesterdayPct > 0
                     ? `▲ +${deepMetrics.todayVsYesterdayPct}%`
                     : deepMetrics.todayVsYesterdayPct < 0
@@ -2242,9 +2303,6 @@ export function AnalyticsPage({
                       : '0%'}
                 </span>
               )}
-            </div>
-            <div className="text-3xl sm:text-4xl font-bold font-mono-tabular">
-              {formatDurationMinutes(deepMetrics.todayFocusMinutes)}
             </div>
             <div className="space-y-1.5">
               <div className="text-xs font-mono-tabular opacity-85">

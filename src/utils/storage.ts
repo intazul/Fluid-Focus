@@ -3,10 +3,12 @@ import {
   DEFAULT_CUSTOM_PRESETS,
   DEFAULT_SETTINGS,
   MonolithRank,
+  PhaseType,
   PomodoroSettings,
   SessionRecord,
   ThemeMode,
   TimerMode,
+  UrgeBuckets,
   XP_INTERVAL_SECONDS,
   XP_PER_INTERVAL,
   XpState,
@@ -23,6 +25,7 @@ export const STORAGE_KEYS = {
   XP_STATE: 'monolith_pomo_xp_state',
   SESSION_ANCHOR: 'monolith_pomo_session_anchor',
   RESUME_CUE: 'monolith_pomo_resume_cue',
+  ACTIVE_TIMER: 'monolith_pomo_active_timer_v1',
 } as const;
 
 const CHANNEL_NAME = 'monolith_pomodoro_sync';
@@ -223,6 +226,7 @@ const VALID_CLOCK_FORMATS: ClockFormat[] = [
   'splitflap',
   'chronograph',
   'eclipse',
+  'orbital',
 ];
 
 export function loadClockFormat(): ClockFormat {
@@ -399,5 +403,89 @@ export function parseBackupJson(rawText: string): BackupImportResult | null {
     return result;
   } catch {
     return null;
+  }
+}
+
+export interface ActiveTimerSnapshot {
+  isRunning: boolean;
+  phase: PhaseType;
+  timerMode: TimerMode;
+  isIgnition: boolean;
+  completedRounds: number;
+  consecutiveFocusBlocks: number;
+  customBreakSeconds: number | null;
+  baseElapsedSeconds: number;
+  runStartEpochMs: number | null;
+  baseUltradianSeconds: number;
+  ignitionBonusSeconds: number;
+  distractions: number;
+  urgeBuckets: UrgeBuckets;
+  sessionXp: number;
+  lastPromptedCheckpoint: number;
+  presenceConfirmed: number;
+  presenceMissed: number;
+  savedAtEpochMs: number;
+}
+
+export function loadActiveTimerSnapshot(): ActiveTimerSnapshot | null {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEYS.ACTIVE_TIMER);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<ActiveTimerSnapshot>;
+    if (
+      !parsed ||
+      typeof parsed !== 'object' ||
+      typeof parsed.baseElapsedSeconds !== 'number' ||
+      typeof parsed.savedAtEpochMs !== 'number'
+    ) {
+      return null;
+    }
+    // Discard stale snapshots older than 18 hours
+    if (Date.now() - parsed.savedAtEpochMs > 18 * 3600 * 1000) {
+      localStorage.removeItem(STORAGE_KEYS.ACTIVE_TIMER);
+      return null;
+    }
+    const phase: PhaseType =
+      parsed.phase === 'shortBreak' || parsed.phase === 'longBreak' ? parsed.phase : 'focus';
+    const timerMode: TimerMode = parsed.timerMode === 'countup' ? 'countup' : 'countdown';
+    return {
+      isRunning: Boolean(parsed.isRunning),
+      phase,
+      timerMode,
+      isIgnition: Boolean(parsed.isIgnition),
+      completedRounds: Math.max(0, Math.floor(parsed.completedRounds ?? 0)),
+      consecutiveFocusBlocks: Math.max(0, Math.floor(parsed.consecutiveFocusBlocks ?? 0)),
+      customBreakSeconds:
+        typeof parsed.customBreakSeconds === 'number' ? parsed.customBreakSeconds : null,
+      baseElapsedSeconds: Math.max(0, parsed.baseElapsedSeconds),
+      runStartEpochMs: typeof parsed.runStartEpochMs === 'number' ? parsed.runStartEpochMs : null,
+      baseUltradianSeconds: Math.max(0, parsed.baseUltradianSeconds ?? 0),
+      ignitionBonusSeconds: Math.max(0, parsed.ignitionBonusSeconds ?? 0),
+      distractions: Math.max(0, Math.floor(parsed.distractions ?? 0)),
+      urgeBuckets: parsed.urgeBuckets ?? { early: 0, mid: 0, late: 0 },
+      sessionXp: Math.max(0, parsed.sessionXp ?? 0),
+      lastPromptedCheckpoint: Math.max(0, parsed.lastPromptedCheckpoint ?? 0),
+      presenceConfirmed: Math.max(0, parsed.presenceConfirmed ?? 0),
+      presenceMissed: Math.max(0, parsed.presenceMissed ?? 0),
+      savedAtEpochMs: parsed.savedAtEpochMs,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function saveActiveTimerSnapshot(snapshot: ActiveTimerSnapshot): void {
+  try {
+    localStorage.setItem(STORAGE_KEYS.ACTIVE_TIMER, JSON.stringify(snapshot));
+  } catch {
+    // ignore
+  }
+}
+
+export function clearActiveTimerSnapshot(): void {
+  try {
+    localStorage.removeItem(STORAGE_KEYS.ACTIVE_TIMER);
+  } catch {
+    // ignore
   }
 }

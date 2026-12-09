@@ -10,7 +10,8 @@ export type ClockFormat =
   | 'analogue'
   | 'splitflap'
   | 'chronograph'
-  | 'eclipse';
+  | 'eclipse'
+  | 'orbital';
 
 export type SoundProfile = 'bell' | 'pulse' | 'double';
 

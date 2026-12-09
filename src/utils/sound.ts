@@ -47,6 +47,16 @@ function getAudioContext(): AudioContext | null {
   }
 }
 
+export function resumeAudioContextIfNeeded(): void {
+  try {
+    if (audioCtx && audioCtx.state === 'suspended') {
+      void audioCtx.resume();
+    }
+  } catch {
+    // ignore
+  }
+}
+
 /**
  * Dual-tone harmonic chime sequencer: rises gently across rounds toward a Long Break.
  */

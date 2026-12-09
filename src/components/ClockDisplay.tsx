@@ -11,7 +11,6 @@ interface ClockDisplayProps {
   isRunning: boolean;
   isIgnition: boolean;
   onToggleRun: () => void;
-  onScrubMinutes?: (deltaMinutes: number) => void;
   resetNonce: number;
   displaySeconds: number;
   elapsedSeconds: number;
@@ -58,6 +57,7 @@ const FORMAT_ORDER: ClockFormat[] = [
   'digital',
   'both',
   'analogue',
+  'orbital',
   'splitflap',
   'chronograph',
   'eclipse',
@@ -65,8 +65,9 @@ const FORMAT_ORDER: ClockFormat[] = [
 
 const FORMAT_LABELS: Record<ClockFormat, string> = {
   digital: 'Digital',
-  both: 'Hybrid',
-  analogue: 'Analogue',
+  both: 'Hybrid Wave',
+  analogue: 'Tourbillon',
+  orbital: 'Orbital',
   splitflap: 'Split-Flap',
   chronograph: 'Chronograph',
   eclipse: 'Eclipse',
@@ -288,11 +289,13 @@ function createInitialBubbles(): BubbleParticle[] {
 }
 
 interface ClockLayerProps {
-  format: 'analogue' | 'both' | 'chronograph' | 'eclipse';
+  format: 'analogue' | 'both' | 'chronograph' | 'eclipse' | 'orbital';
   ink: string;
   invertedInk: string;
   digits: string;
   isLongFormat: boolean;
+  isRunning: boolean;
+  fractionalSeconds: number;
   phaseLabel: string;
   subCaption: string;
   percentageText: string;
@@ -322,6 +325,8 @@ function ClockFaceLayer({
   invertedInk,
   digits,
   isLongFormat,
+  isRunning,
+  fractionalSeconds,
   phaseLabel,
   subCaption,
   percentageText,
@@ -340,24 +345,222 @@ function ClockFaceLayer({
   const activeRound = (completedRounds % longBreakInterval) + 1;
   const dotCount = Math.min(8, Math.max(2, longBreakInterval));
 
-  if (format === 'eclipse') {
-    const discR = 112;
-    const shadowOffsetX = (0.5 - clampedProgress) * 188;
+  if (format === 'orbital') {
+    const orbitTilt1 = ((fractionalSeconds % 120) / 120) * 360;
+    const orbitTilt2 = -((fractionalSeconds % 90) / 90) * 360 + 45;
+    const secRad = ((secondAngle - 90) * Math.PI) / 180;
+    const moonR = 132;
+    const moonX = CX + Math.cos(secRad) * moonR;
+    const moonY = CY + Math.sin(secRad) * moonR;
+    const trailRad = ((secondAngle - 118) * Math.PI) / 180;
+    const trailX = CX + Math.cos(trailRad) * moonR;
+    const trailY = CY + Math.sin(trailRad) * moonR;
+
     return (
       <g>
+        {/* Celestial Compass Degree Hairlines */}
+        {Array.from({ length: 24 }, (_, idx) => {
+          const rad = ((idx * 15 - 90) * Math.PI) / 180;
+          const isMajor = idx % 6 === 0;
+          const r1 = INNER_DIAL_R - (isMajor ? 16 : 9);
+          const r2 = INNER_DIAL_R - 3;
+          return (
+            <line
+              key={`orb-tick-${idx}`}
+              x1={CX + Math.cos(rad) * r1}
+              y1={CY + Math.sin(rad) * r1}
+              x2={CX + Math.cos(rad) * r2}
+              y2={CY + Math.sin(rad) * r2}
+              stroke={ink}
+              strokeWidth={isMajor ? 2.2 : 1}
+              strokeOpacity={isMajor ? 0.85 : 0.35}
+              strokeLinecap="round"
+            />
+          );
+        })}
+
+        {/* Rotating Counter-Harmonic Astrolabe Ellipses */}
+        <g transform={`rotate(${orbitTilt1} ${CX} ${CY})`}>
+          <ellipse
+            cx={CX}
+            cy={CY}
+            rx="144"
+            ry="66"
+            fill="none"
+            stroke={ink}
+            strokeOpacity="0.24"
+            strokeWidth="1.2"
+          />
+          <circle cx={CX + 144} cy={CY} r="3.4" fill={ink} fillOpacity="0.85" />
+        </g>
+
+        <g transform={`rotate(${orbitTilt2} ${CX} ${CY})`}>
+          <ellipse
+            cx={CX}
+            cy={CY}
+            rx="144"
+            ry="66"
+            fill="none"
+            stroke={ink}
+            strokeOpacity="0.18"
+            strokeWidth="1"
+            strokeDasharray="3 7"
+          />
+          <circle cx={CX - 144} cy={CY} r="2.6" fill={ink} fillOpacity="0.7" />
+        </g>
+
+        {/* Orbiting Seconds Meridian Ring & Satellite */}
+        <circle
+          cx={CX}
+          cy={CY}
+          r={moonR}
+          fill="none"
+          stroke={ink}
+          strokeOpacity="0.22"
+          strokeWidth="1"
+        />
+        <path
+          d={`M${trailX.toFixed(1)},${trailY.toFixed(1)} A${moonR},${moonR} 0 0,1 ${moonX.toFixed(1)},${moonY.toFixed(1)}`}
+          fill="none"
+          stroke={ink}
+          strokeWidth="2.4"
+          strokeLinecap="round"
+          strokeOpacity="0.85"
+        />
+        <circle cx={moonX} cy={moonY} r="5.5" fill={ink} />
+        <circle cx={moonX} cy={moonY} r="2" fill={invertedInk} />
+
+        {/* Central Guilloché Monolith Medallion */}
+        <circle
+          cx={CX}
+          cy={CY}
+          r="92"
+          fill={invertedInk}
+          fillOpacity="0.92"
+          stroke={ink}
+          strokeWidth="2"
+          strokeOpacity="0.85"
+        />
+        <circle
+          cx={CX}
+          cy={CY}
+          r="84"
+          fill="none"
+          stroke={ink}
+          strokeWidth="0.9"
+          strokeOpacity="0.24"
+          strokeDasharray="2 5"
+        />
+
+        {showDialCaption && (
+          <text
+            x={CX}
+            y={CY - 44}
+            textAnchor="middle"
+            dominantBaseline="central"
+            fill={ink}
+            fillOpacity="0.8"
+            fontSize="10.5"
+            fontWeight="700"
+            letterSpacing="2.2"
+            fontFamily="var(--font-sans)"
+          >
+            {phaseLabel.toUpperCase()}
+          </text>
+        )}
+
+        <text
+          x={CX}
+          y={CY - 2}
+          textAnchor="middle"
+          dominantBaseline="central"
+          fill={ink}
+          fontSize={isLongFormat ? 34 : 52}
+          fontWeight="800"
+          fontFamily="var(--font-mono)"
+          style={{ fontVariantNumeric: 'tabular-nums', fontFeatureSettings: '"tnum" 1' }}
+        >
+          {digits}
+        </text>
+
+        {showDialCaption && (
+          <text
+            x={CX}
+            y={CY + 36}
+            textAnchor="middle"
+            dominantBaseline="central"
+            fill={ink}
+            fillOpacity="0.78"
+            fontSize="10.5"
+            fontWeight="700"
+            fontFamily="var(--font-sans)"
+          >
+            {percentageText}
+          </text>
+        )}
+
+        <g>
+          {Array.from({ length: dotCount }, (_, idx) => {
+            const spacing = 10;
+            const totalW = (dotCount - 1) * spacing;
+            const cx = CX - totalW / 2 + idx * spacing;
+            const filled = idx < activeRound;
+            return (
+              <circle
+                key={`orb-dot-${idx}`}
+                cx={cx}
+                cy={CY + 56}
+                r={filled ? 2.6 : 1.9}
+                fill={filled ? ink : 'none'}
+                stroke={ink}
+                strokeWidth="1.2"
+                strokeOpacity={filled ? 0.95 : 0.45}
+              />
+            );
+          })}
+        </g>
+      </g>
+    );
+  }
+
+  if (format === 'eclipse') {
+    const discR = 106;
+    const shadowOffsetX = (0.5 - clampedProgress) * 180;
+    return (
+      <g>
+        {/* 24 Corona Solar Horizon Rays */}
+        {Array.from({ length: 24 }, (_, idx) => {
+          const rad = ((idx * 15 - 90) * Math.PI) / 180;
+          const isCardinal = idx % 6 === 0;
+          const r1 = discR + 6;
+          const r2 = discR + (isCardinal ? 20 : idx % 2 === 0 ? 14 : 10);
+          return (
+            <line
+              key={`corona-${idx}`}
+              x1={CX + Math.cos(rad) * r1}
+              y1={CY - 8 + Math.sin(rad) * r1}
+              x2={CX + Math.cos(rad) * r2}
+              y2={CY - 8 + Math.sin(rad) * r2}
+              stroke={ink}
+              strokeWidth={isCardinal ? 2 : 1}
+              strokeOpacity={isCardinal ? 0.65 : 0.28}
+              strokeLinecap="round"
+            />
+          );
+        })}
         <circle
           cx={CX}
           cy={CY - 8}
-          r={discR + 10}
+          r={discR + 8}
           fill="none"
           stroke={ink}
-          strokeOpacity="0.16"
+          strokeOpacity="0.18"
           strokeWidth="1"
           strokeDasharray="2 8"
         />
-        <circle cx={CX} cy={CY - 8} r={discR} fill={ink} fillOpacity="0.1" stroke={ink} strokeWidth="1.6" />
+        <circle cx={CX} cy={CY - 8} r={discR} fill={ink} fillOpacity="0.1" stroke={ink} strokeWidth="1.8" />
         <g clipPath="url(#eclipse-disc-clip)">
-          <circle cx={CX + shadowOffsetX} cy={CY - 8} r={discR - 1} fill={ink} fillOpacity="0.92" />
+          <circle cx={CX + shadowOffsetX} cy={CY - 8} r={discR - 1} fill={ink} fillOpacity="0.93" />
         </g>
         <text
           x={CX}
@@ -379,8 +582,8 @@ function ClockFaceLayer({
             textAnchor="middle"
             dominantBaseline="central"
             fill={ink}
-            fillOpacity="0.85"
-            fontSize="12"
+            fillOpacity="0.88"
+            fontSize="11.5"
             fontWeight="700"
             letterSpacing="2"
             fontFamily="var(--font-sans)"
@@ -604,6 +807,8 @@ function ClockFaceLayer({
   }
 
   if (format === 'analogue') {
+    const balanceAngle = isRunning ? Math.sin(fractionalSeconds * Math.PI * 2) * 32 : 0;
+    const wheelY = CY + 62;
     return (
       <g>
         <g transform={`rotate(${dialRotationAngle * 0.25} ${CX} ${CY})`}>
@@ -649,6 +854,48 @@ function ClockFaceLayer({
           />
         </g>
 
+        {/* Open-Heart Tourbillon Balance Wheel at 6 o'clock */}
+        <g>
+          <circle
+            cx={CX}
+            cy={wheelY}
+            r="26"
+            fill="none"
+            stroke={ink}
+            strokeOpacity="0.32"
+            strokeWidth="1.2"
+          />
+          <circle
+            cx={CX}
+            cy={wheelY}
+            r="20"
+            fill="none"
+            stroke={ink}
+            strokeOpacity="0.2"
+            strokeWidth="0.9"
+            strokeDasharray="2 3"
+          />
+          <g transform={`rotate(${balanceAngle} ${CX} ${wheelY})`}>
+            {[0, 60, 120].map((deg) => {
+              const rad = (deg * Math.PI) / 180;
+              return (
+                <line
+                  key={`spoke-${deg}`}
+                  x1={CX - Math.cos(rad) * 19}
+                  y1={wheelY - Math.sin(rad) * 19}
+                  x2={CX + Math.cos(rad) * 19}
+                  y2={wheelY + Math.sin(rad) * 19}
+                  stroke={ink}
+                  strokeOpacity="0.72"
+                  strokeWidth="1.3"
+                />
+              );
+            })}
+            <circle cx={CX} cy={wheelY} r="19" fill="none" stroke={ink} strokeWidth="1.8" strokeOpacity="0.78" />
+          </g>
+          <circle cx={CX} cy={wheelY} r="3" fill={ink} />
+        </g>
+
         <g>
           {Array.from({ length: dotCount }, (_, idx) => {
             const spacing = 12;
@@ -659,8 +906,8 @@ function ClockFaceLayer({
               <circle
                 key={idx}
                 cx={cx}
-                cy={CY + 72}
-                r={filled ? 3.4 : 2.3}
+                cy={CY + 106}
+                r={filled ? 3.2 : 2.2}
                 fill={filled ? ink : 'none'}
                 stroke={ink}
                 strokeWidth="1.4"
@@ -740,6 +987,15 @@ function ClockFaceLayer({
       </g>
 
       <g transform={`rotate(${-dialRotationAngle * 0.5} ${CX} ${CY})`}>
+        <circle
+          cx={CX}
+          cy={CY}
+          r="152"
+          fill="none"
+          stroke={ink}
+          strokeOpacity="0.13"
+          strokeWidth="0.9"
+        />
         <circle
           cx={CX}
           cy={CY}
@@ -951,6 +1207,7 @@ export function ClockDisplay({
 
   const [radialPulseScale, setRadialPulseScale] = useState(1);
   const [rippleKey, setRippleKey] = useState(0);
+  const [tapPulseKey, setTapPulseKey] = useState(0);
   const [swipeDir, setSwipeDir] = useState<1 | -1>(1);
   const [pixelShift, setPixelShift] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const lastMilestoneRef = useRef<number>(0);
@@ -998,6 +1255,7 @@ export function ClockDisplay({
       didSwipeRef.current = false;
       return;
     }
+    setTapPulseKey((k) => k + 1);
     onToggleRun();
   };
 
@@ -1247,12 +1505,12 @@ export function ClockDisplay({
               key={`dial-${format}`}
               type="button"
               onClick={handleClockClick}
-              initial={{ opacity: 0, x: swipeDir * 28, scale: 0.96 }}
+              initial={{ opacity: 0, x: swipeDir * 24, scale: 0.965 }}
               animate={{ opacity: 1, x: 0, scale: 1 }}
-              exit={{ opacity: 0, x: -swipeDir * 28, scale: 0.96 }}
+              exit={{ opacity: 0, x: -swipeDir * 24, scale: 0.965 }}
               whileHover={{ scale: 1.015 }}
-              whileTap={{ scale: 0.98 }}
-              transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
+              whileTap={{ scale: 0.978 }}
+              transition={{ type: 'spring', stiffness: 340, damping: 30, mass: 0.8 }}
               aria-label={isRunning ? 'Pause timer' : 'Start timer'}
               className="group relative flex flex-col items-center justify-center select-none cursor-pointer px-4 py-4 sm:px-8 sm:py-6 text-black dark:text-white transition-colors duration-300 focus-visible:outline-2 focus-visible:outline-offset-8 focus-visible:outline-black dark:focus-visible:outline-white"
             >
@@ -1428,20 +1686,35 @@ export function ClockDisplay({
     >
       <div className="relative flex items-center justify-center">
         <AnimatePresence mode="popLayout" initial={false}>
-          <motion.button
-            key={`dial-${format}`}
-            type="button"
-            onClick={handleClockClick}
-            initial={{ opacity: 0, x: swipeDir * 28, scale: 0.96 }}
-            animate={{ opacity: 1, x: 0, scale: 1 }}
-            exit={{ opacity: 0, x: -swipeDir * 28, scale: 0.96 }}
-            whileHover={{ scale: 1.018 }}
-            whileTap={{ scale: 0.98 }}
-            transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
-            aria-label={isRunning ? 'Pause timer' : 'Start timer'}
-            className="relative w-[min(316px,50dvh)] h-[min(316px,50dvh)] sm:w-[min(425px,59dvh)] sm:h-[min(425px,59dvh)] md:w-[min(485px,63dvh)] md:h-[min(485px,63dvh)] flex items-center justify-center rounded-full cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-black dark:focus-visible:outline-white"
-          >
-            {/* Dual Staggered Breathing Kinetic Pulse Rings While Active */}
+            <motion.button
+              key={`dial-${format}`}
+              type="button"
+              onClick={handleClockClick}
+              initial={{ opacity: 0, x: swipeDir * 24, scale: 0.965 }}
+              animate={{ opacity: 1, x: 0, scale: 1 }}
+              exit={{ opacity: 0, x: -swipeDir * 24, scale: 0.965 }}
+              whileHover={{ scale: 1.018 }}
+              whileTap={{ scale: 0.978 }}
+              transition={{ type: 'spring', stiffness: 340, damping: 30, mass: 0.8 }}
+              aria-label={isRunning ? 'Pause timer' : 'Start timer'}
+              className="relative w-[min(312px,49dvh)] h-[min(312px,49dvh)] sm:w-[min(425px,59dvh)] sm:h-[min(425px,59dvh)] md:w-[min(485px,63dvh)] md:h-[min(485px,63dvh)] flex items-center justify-center rounded-full cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-black dark:focus-visible:outline-white"
+            >
+              {/* Tactile Start/Pause Impulse Ring */}
+              <AnimatePresence>
+                {tapPulseKey > 0 && (
+                  <motion.span
+                    key={`tap-${tapPulseKey}`}
+                    aria-hidden="true"
+                    initial={{ scale: 0.88, opacity: 0.7 }}
+                    animate={{ scale: 1.08, opacity: 0 }}
+                    exit={{ opacity: 0 }}
+                    transition={{ duration: 0.48, ease: [0.16, 1, 0.3, 1] }}
+                    className="absolute inset-0 rounded-full border-2 border-black dark:border-white pointer-events-none"
+                  />
+                )}
+              </AnimatePresence>
+
+              {/* Dual Staggered Breathing Kinetic Pulse Rings While Active */}
             {(isRunning || presencePending) && (
               <>
                 <motion.span
@@ -1500,7 +1773,7 @@ export function ClockDisplay({
                   <circle cx={CX} cy={CY} r={INNER_DIAL_R} />
                 </clipPath>
                 <clipPath id="eclipse-disc-clip">
-                  <circle cx={CX} cy={CY - 8} r={112} />
+                  <circle cx={CX} cy={CY - 8} r={106} />
                 </clipPath>
                 <clipPath id="clock-fluid-wave-clip">
                   <path
@@ -1660,6 +1933,8 @@ export function ClockDisplay({
                   invertedInk={invertedInk}
                   digits={digits}
                   isLongFormat={isLongFormat}
+                  isRunning={isRunning}
+                  fractionalSeconds={fractionalSeconds}
                   phaseLabel={phaseLabel}
                   subCaption={subCaption}
                   percentageText={percentageText}
@@ -1717,6 +1992,8 @@ export function ClockDisplay({
                         invertedInk={primaryInk}
                         digits={digits}
                         isLongFormat={isLongFormat}
+                        isRunning={isRunning}
+                        fractionalSeconds={fractionalSeconds}
                         phaseLabel={phaseLabel}
                         subCaption={subCaption}
                         percentageText={percentageText}

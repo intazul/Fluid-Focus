@@ -3,8 +3,10 @@ import {
   BookOpen,
   Check,
   Coffee,
+  Minus,
   Moon,
   Pencil,
+  Plus,
   RotateCcw,
   Settings,
   ShieldCheck,
@@ -40,6 +42,7 @@ import {
   XP_ZERO_URGE_BONUS,
   XpState,
 } from './types/pomodoro';
+import { createBackgroundTicker } from './utils/backgroundTimer';
 import { triggerHaptic } from './utils/haptics';
 import {
   playBreathPhaseCue,
@@ -48,13 +51,16 @@ import {
   playPresenceConfirmChime,
   playPresencePromptChime,
   playTickSound,
+  resumeAudioContextIfNeeded,
   stopAmbientNoise,
   syncAmbientNoise,
 } from './utils/sound';
 import {
+  clearActiveTimerSnapshot,
   computePeakFocusHour,
   getMonolithRank,
   isWithinPeakWindow,
+  loadActiveTimerSnapshot,
   loadClockFormat,
   loadResumeCue,
   loadSessionAnchor,
@@ -64,6 +70,7 @@ import {
   loadTimerMode,
   loadXpState,
   parseBackupJson,
+  saveActiveTimerSnapshot,
   saveClockFormat,
   saveResumeCue,
   saveSessionAnchor,
@@ -162,32 +169,49 @@ function AnimatedXpCount({ target }: { target: number }) {
 }
 
 export default function App() {
+  const initialSnapshotRef = useRef(loadActiveTimerSnapshot());
+  const snap = initialSnapshotRef.current;
+
   const [view, setView] = useState<AppView>(() => getInitialView());
   const [currentDayKey, setCurrentDayKey] = useState<string>(() => getLocalDayKey());
   const [theme, setTheme] = useState<ThemeMode>(() => loadTheme());
   const [settings, setSettings] = useState<PomodoroSettings>(() => loadSettings());
   const [clockFormat, setClockFormat] = useState<ClockFormat>(() => loadClockFormat());
-  const [timerMode, setTimerMode] = useState<TimerMode>(() => loadTimerMode());
+  const [timerMode, setTimerMode] = useState<TimerMode>(() => snap?.timerMode ?? loadTimerMode());
   const [sessions, setSessions] = useState<SessionRecord[]>(() => loadSessions());
   const [xpState, setXpState] = useState<XpState>(() => loadXpState(loadSessions()));
 
-  const [phase, setPhase] = useState<PhaseType>('focus');
-  const [completedRounds, setCompletedRounds] = useState<number>(0);
-  const [consecutiveFocusBlocks, setConsecutiveFocusBlocks] = useState<number>(0);
+  const [phase, setPhase] = useState<PhaseType>(() => snap?.phase ?? 'focus');
+  const [completedRounds, setCompletedRounds] = useState<number>(() => snap?.completedRounds ?? 0);
+  const [consecutiveFocusBlocks, setConsecutiveFocusBlocks] = useState<number>(
+    () => snap?.consecutiveFocusBlocks ?? 0,
+  );
   const [recoveryPromptReason, setRecoveryPromptReason] = useState<
     'burnout' | 'ultradian' | null
   >(null);
-  const [isRunning, setIsRunning] = useState<boolean>(false);
-  const [isIgnition, setIsIgnition] = useState<boolean>(false);
-  const [customBreakSeconds, setCustomBreakSeconds] = useState<number | null>(null);
-  const [elapsedSeconds, setElapsedSeconds] = useState<number>(0);
-  const [ultradianSeconds, setUltradianSeconds] = useState<number>(0);
+  const [isRunning, setIsRunning] = useState<boolean>(() => snap?.isRunning ?? false);
+  const [isIgnition, setIsIgnition] = useState<boolean>(() => snap?.isIgnition ?? false);
+  const [customBreakSeconds, setCustomBreakSeconds] = useState<number | null>(
+    () => snap?.customBreakSeconds ?? null,
+  );
+  const initialElapsedAtSave =
+    snap?.isRunning && snap.runStartEpochMs !== null
+      ? snap.baseElapsedSeconds + Math.max(0, (snap.savedAtEpochMs - snap.runStartEpochMs) / 1000)
+      : (snap?.baseElapsedSeconds ?? 0);
+  const initialElapsedFromSnap =
+    snap?.isRunning && snap.runStartEpochMs !== null
+      ? snap.baseElapsedSeconds + Math.max(0, (Date.now() - snap.runStartEpochMs) / 1000)
+      : (snap?.baseElapsedSeconds ?? 0);
+  const [elapsedSeconds, setElapsedSeconds] = useState<number>(() => initialElapsedFromSnap);
+  const [ultradianSeconds, setUltradianSeconds] = useState<number>(
+    () => snap?.baseUltradianSeconds ?? 0,
+  );
   const [graceSecondsRemaining, setGraceSecondsRemaining] = useState<number | null>(null);
   const [resetNonce, setResetNonce] = useState<number>(0);
   const [isZenDimmed, setIsZenDimmed] = useState<boolean>(false);
   const [isAmbientPreviewing, setIsAmbientPreviewing] = useState<boolean>(false);
 
-  const [distractions, setDistractions] = useState<number>(0);
+  const [distractions, setDistractions] = useState<number>(() => snap?.distractions ?? 0);
   const [sessionAnchor, setSessionAnchor] = useState<string>(() => loadSessionAnchor());
   const [resumeCue, setResumeCue] = useState<string>(() => loadResumeCue());
   const [nextStepDraft, setNextStepDraft] = useState<string>('');
@@ -195,6 +219,11 @@ export default function App() {
   const [breathTickMs, setBreathTickMs] = useState<number>(0);
   const [holdResetProgress, setHoldResetProgress] = useState<number>(0);
   const [holdResetHint, setHoldResetHint] = useState<boolean>(false);
+  const [showQuickAddTime, setShowQuickAddTime] = useState<boolean>(false);
+  const [quickAddMinutes, setQuickAddMinutes] = useState<number>(30);
+  const [quickAddDate, setQuickAddDate] = useState<string>(() => getLocalDayKey());
+  const [quickAddAnchor, setQuickAddAnchor] = useState<string>('');
+  const [quickAddToast, setQuickAddToast] = useState<string | null>(null);
   const isOnline = useOnlineStatus();
   const [finishXpSummary, setFinishXpSummary] = useState<FinishXpSummary | null>(null);
   const finishSummaryTimeoutRef = useRef<number | null>(null);
@@ -206,20 +235,29 @@ export default function App() {
     pausedForAfk: boolean;
     deferredCompletion: boolean;
   } | null>(null);
-  const [presenceConfirmedCount, setPresenceConfirmedCount] = useState<number>(0);
+  const [presenceConfirmedCount, setPresenceConfirmedCount] = useState<number>(
+    () => snap?.presenceConfirmed ?? 0,
+  );
 
-  const lastTimestampRef = useRef<number | null>(null);
-  const elapsedRef = useRef<number>(0);
-  const ultradianRef = useRef<number>(0);
+  const lastTimestampRef = useRef<number | null>(
+    snap?.isRunning ? Date.now() : null,
+  );
+  const baseElapsedRef = useRef<number>(snap?.baseElapsedSeconds ?? 0);
+  const runStartEpochRef = useRef<number | null>(
+    snap?.isRunning ? (snap.runStartEpochMs ?? Date.now()) : null,
+  );
+  const lastCreditedElapsedRef = useRef<number>(initialElapsedAtSave);
+  const elapsedRef = useRef<number>(initialElapsedFromSnap);
+  const ultradianRef = useRef<number>(snap?.baseUltradianSeconds ?? 0);
   const ultradianPromptShownRef = useRef<boolean>(false);
-  const lastSecondRef = useRef<number>(0);
-  const lastBeatRef = useRef<number>(0);
-  const ignitionBonusSecondsRef = useRef<number>(0);
-  const sessionXpRef = useRef<number>(0);
-  const urgeBucketsRef = useRef<UrgeBuckets>({ early: 0, mid: 0, late: 0 });
-  const lastPromptedCheckpointRef = useRef<number>(0);
-  const presenceConfirmedRef = useRef<number>(0);
-  const presenceMissedRef = useRef<number>(0);
+  const lastSecondRef = useRef<number>(Math.floor(initialElapsedAtSave));
+  const lastBeatRef = useRef<number>(Math.floor(initialElapsedAtSave * 5));
+  const ignitionBonusSecondsRef = useRef<number>(snap?.ignitionBonusSeconds ?? 0);
+  const sessionXpRef = useRef<number>(snap?.sessionXp ?? 0);
+  const urgeBucketsRef = useRef<UrgeBuckets>(snap?.urgeBuckets ?? { early: 0, mid: 0, late: 0 });
+  const lastPromptedCheckpointRef = useRef<number>(snap?.lastPromptedCheckpoint ?? 0);
+  const presenceConfirmedRef = useRef<number>(snap?.presenceConfirmed ?? 0);
+  const presenceMissedRef = useRef<number>(snap?.presenceMissed ?? 0);
   const xpCarryRef = useRef<number>(xpState.carryFocusSeconds);
   const totalXpRef = useRef<number>(xpState.totalXp);
   const shieldedDaysRef = useRef<string[]>(xpState.shieldedDayKeys ?? []);
@@ -230,6 +268,73 @@ export default function App() {
     xpCarryRef.current = xpState.carryFocusSeconds;
     shieldedDaysRef.current = xpState.shieldedDayKeys ?? [];
   }, [xpState]);
+
+  const persistActiveTimer = useCallback(
+    (overrides?: {
+      isRunning?: boolean;
+      phase?: PhaseType;
+      timerMode?: TimerMode;
+      isIgnition?: boolean;
+      completedRounds?: number;
+      consecutiveFocusBlocks?: number;
+      customBreakSeconds?: number | null;
+      baseElapsedSeconds?: number;
+      runStartEpochMs?: number | null;
+      distractions?: number;
+    }) => {
+      const nextRunning = overrides?.isRunning ?? isRunning;
+      const nextBaseElapsed = overrides?.baseElapsedSeconds ?? baseElapsedRef.current;
+      const nextPhase = overrides?.phase ?? phase;
+      const nextIgnition = overrides?.isIgnition ?? isIgnition;
+      const nextRounds = overrides?.completedRounds ?? completedRounds;
+      if (
+        !nextRunning &&
+        nextBaseElapsed < 1 &&
+        nextPhase === 'focus' &&
+        !nextIgnition &&
+        nextRounds === 0
+      ) {
+        clearActiveTimerSnapshot();
+        return;
+      }
+      saveActiveTimerSnapshot({
+        isRunning: nextRunning,
+        phase: nextPhase,
+        timerMode: overrides?.timerMode ?? timerMode,
+        isIgnition: nextIgnition,
+        completedRounds: nextRounds,
+        consecutiveFocusBlocks: overrides?.consecutiveFocusBlocks ?? consecutiveFocusBlocks,
+        customBreakSeconds:
+          overrides?.customBreakSeconds !== undefined
+            ? overrides.customBreakSeconds
+            : customBreakSeconds,
+        baseElapsedSeconds: nextBaseElapsed,
+        runStartEpochMs:
+          overrides?.runStartEpochMs !== undefined
+            ? overrides.runStartEpochMs
+            : runStartEpochRef.current,
+        baseUltradianSeconds: ultradianRef.current,
+        ignitionBonusSeconds: ignitionBonusSecondsRef.current,
+        distractions: overrides?.distractions ?? distractions,
+        urgeBuckets: urgeBucketsRef.current,
+        sessionXp: sessionXpRef.current,
+        lastPromptedCheckpoint: lastPromptedCheckpointRef.current,
+        presenceConfirmed: presenceConfirmedRef.current,
+        presenceMissed: presenceMissedRef.current,
+        savedAtEpochMs: Date.now(),
+      });
+    },
+    [
+      completedRounds,
+      consecutiveFocusBlocks,
+      customBreakSeconds,
+      distractions,
+      isIgnition,
+      isRunning,
+      phase,
+      timerMode,
+    ],
+  );
 
   // Sync Tailwind dark / E-Ink paper classes & Android theme-color meta tag
   useEffect(() => {
@@ -414,13 +519,40 @@ export default function App() {
       return;
     }
     triggerHaptic('light', settings.hapticsEnabled);
+    resumeAudioContextIfNeeded();
     const nextRunning = !isRunning;
     if (nextRunning) {
+      const now = Date.now();
+      baseElapsedRef.current = elapsedRef.current;
+      runStartEpochRef.current = now;
+      lastTimestampRef.current = now;
       setFinishXpSummary(null);
       setGraceSecondsRemaining(null);
       enforceMobilePortraitFullscreen();
-    } else if (settings.gracePauseEnabled && phase === 'focus' && elapsedRef.current > 0) {
-      setGraceSecondsRemaining(GRACE_PAUSE_SECONDS);
+      persistActiveTimer({
+        isRunning: true,
+        baseElapsedSeconds: baseElapsedRef.current,
+        runStartEpochMs: now,
+      });
+    } else {
+      const now = Date.now();
+      const exactElapsed =
+        runStartEpochRef.current !== null
+          ? baseElapsedRef.current + Math.max(0, (now - runStartEpochRef.current) / 1000)
+          : elapsedRef.current;
+      baseElapsedRef.current = exactElapsed;
+      runStartEpochRef.current = null;
+      lastCreditedElapsedRef.current = exactElapsed;
+      elapsedRef.current = exactElapsed;
+      setElapsedSeconds(exactElapsed);
+      if (settings.gracePauseEnabled && phase === 'focus' && exactElapsed > 0) {
+        setGraceSecondsRemaining(GRACE_PAUSE_SECONDS);
+      }
+      persistActiveTimer({
+        isRunning: false,
+        baseElapsedSeconds: exactElapsed,
+        runStartEpochMs: null,
+      });
     }
     setIsRunning(nextRunning);
   }, [
@@ -428,6 +560,7 @@ export default function App() {
     isRunning,
     pendingPresenceCheck?.deferredCompletion,
     pendingPresenceCheck?.pausedForAfk,
+    persistActiveTimer,
     phase,
     settings.gracePauseEnabled,
     settings.hapticsEnabled,
@@ -665,14 +798,24 @@ export default function App() {
 
     // Seamless Zeigarnik roll-over from 5-min Ignition into full Focus block
     if (isIgnition && phase === 'focus') {
+      const now = Date.now();
       ignitionBonusSecondsRef.current += IGNITION_SECONDS;
       setIsIgnition(false);
+      baseElapsedRef.current = 0;
+      runStartEpochRef.current = now;
+      lastCreditedElapsedRef.current = 0;
       elapsedRef.current = 0;
       lastSecondRef.current = 0;
       lastBeatRef.current = 0;
       setElapsedSeconds(0);
       setGraceSecondsRemaining(null);
-      lastTimestampRef.current = Date.now();
+      lastTimestampRef.current = now;
+      persistActiveTimer({
+        isRunning: true,
+        isIgnition: false,
+        baseElapsedSeconds: 0,
+        runStartEpochMs: now,
+      });
       if (settings.soundEnabled) {
         playCompletionChime('focus', settings.soundProfile, settings.soundVolume, pitchStep);
       }
@@ -699,6 +842,8 @@ export default function App() {
 
     appendSession(phase === 'focus' ? 'focus' : 'break', 'countdown', totalSec);
 
+    baseElapsedRef.current = 0;
+    lastCreditedElapsedRef.current = 0;
     elapsedRef.current = 0;
     lastSecondRef.current = 0;
     lastBeatRef.current = 0;
@@ -712,7 +857,6 @@ export default function App() {
     setPendingPresenceCheck(null);
     setElapsedSeconds(0);
     setGraceSecondsRemaining(null);
-    lastTimestampRef.current = null;
     setCustomBreakSeconds(null);
 
     if (phase === 'focus') {
@@ -735,16 +879,44 @@ export default function App() {
 
       const nextPhase: PhaseType =
         nextRounds % settings.longBreakInterval === 0 ? 'longBreak' : 'shortBreak';
+      const autoStart = settings.autoStartBreaks;
+      const now = autoStart ? Date.now() : null;
+      runStartEpochRef.current = now;
+      lastTimestampRef.current = now;
       setPhase(nextPhase);
-      setIsRunning(settings.autoStartBreaks);
+      setIsRunning(autoStart);
+      persistActiveTimer({
+        isRunning: autoStart,
+        phase: nextPhase,
+        isIgnition: false,
+        completedRounds: nextRounds,
+        consecutiveFocusBlocks: nextConsecutive,
+        customBreakSeconds: null,
+        baseElapsedSeconds: 0,
+        runStartEpochMs: now,
+        distractions: 0,
+      });
     } else {
       setConsecutiveFocusBlocks(0);
       setRecoveryPromptReason(null);
       ultradianRef.current = 0;
       ultradianPromptShownRef.current = false;
       setUltradianSeconds(0);
+      const autoStart = settings.autoStartFocus;
+      const now = autoStart ? Date.now() : null;
+      runStartEpochRef.current = now;
+      lastTimestampRef.current = now;
       setPhase('focus');
-      setIsRunning(settings.autoStartFocus);
+      setIsRunning(autoStart);
+      persistActiveTimer({
+        isRunning: autoStart,
+        phase: 'focus',
+        isIgnition: false,
+        consecutiveFocusBlocks: 0,
+        customBreakSeconds: null,
+        baseElapsedSeconds: 0,
+        runStartEpochMs: now,
+      });
     }
   }, [
     appendSession,
@@ -753,11 +925,13 @@ export default function App() {
     evaluateCompletionXpBonuses,
     getPhaseTotalSeconds,
     isIgnition,
+    persistActiveTimer,
     phase,
     settings.antiBurnoutEnabled,
     settings.autoStartBreaks,
     settings.autoStartFocus,
     settings.chimeSequencerEnabled,
+    settings.hapticsEnabled,
     settings.longBreakInterval,
     settings.soundEnabled,
     settings.soundProfile,
@@ -780,36 +954,90 @@ export default function App() {
     if (shouldComplete) {
       handleCountdownComplete();
     } else if (wasPausedForAfk) {
-      lastTimestampRef.current = Date.now();
+      const now = Date.now();
+      baseElapsedRef.current = elapsedRef.current;
+      runStartEpochRef.current = now;
+      lastTimestampRef.current = now;
       setIsRunning(true);
+      persistActiveTimer({
+        isRunning: true,
+        baseElapsedSeconds: baseElapsedRef.current,
+        runStartEpochMs: now,
+      });
     }
   }, [
     handleCountdownComplete,
     pendingPresenceCheck,
+    persistActiveTimer,
     settings.hapticsEnabled,
     settings.soundEnabled,
     settings.soundVolume,
   ]);
 
-  // High-precision timer loop + continuous 30-min (+5 XP) tracker + ultradian cycle + sweep ticks
+  // Media Session controls keep OS playback/background status synced while timer runs
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
+    const ms = navigator.mediaSession;
+    try {
+      ms.playbackState = isRunning ? 'playing' : 'paused';
+      if (typeof MediaMetadata !== 'undefined') {
+        const label = isIgnition
+          ? '5-Min Ignition'
+          : phase === 'focus'
+            ? sessionAnchor.trim() || 'Deep Focus'
+            : phase === 'shortBreak'
+              ? 'Short Break'
+              : 'Long Break';
+        ms.metadata = new MediaMetadata({
+          title: label,
+          artist: 'Monolith Pomodoro',
+          album: timerMode === 'countdown' ? 'Countdown' : 'Count Up',
+        });
+      }
+      ms.setActionHandler('play', () => {
+        if (!isRunning) handleToggleRun();
+      });
+      ms.setActionHandler('pause', () => {
+        if (isRunning) handleToggleRun();
+      });
+    } catch {
+      // ignore unsupported platforms
+    }
+  }, [handleToggleRun, isIgnition, isRunning, phase, sessionAnchor, timerMode]);
+
+  // High-precision wall-clock timer loop + Web Worker background heartbeat + visibility catch-up
   useEffect(() => {
     if (!isRunning) {
       lastTimestampRef.current = null;
       return;
     }
 
-    lastTimestampRef.current = Date.now();
+    const startNow = Date.now();
+    if (runStartEpochRef.current === null) {
+      baseElapsedRef.current = elapsedRef.current;
+      runStartEpochRef.current = startNow;
+    }
+    if (lastTimestampRef.current === null) {
+      lastTimestampRef.current = startNow;
+    }
     let rafId = 0;
 
     const advanceTime = () => {
       const now = Date.now();
-      const last = lastTimestampRef.current ?? now;
-      const dt = Math.max(0, (now - last) / 1000);
+      const nextElapsed =
+        baseElapsedRef.current + Math.max(0, (now - (runStartEpochRef.current ?? now)) / 1000);
+      const rawDt = Math.max(0, (now - (lastTimestampRef.current ?? now)) / 1000);
       lastTimestampRef.current = now;
 
+      const isFinitePhase = timerMode === 'countdown' || phase !== 'focus';
+      const total = isFinitePhase ? getPhaseTotalSeconds(phase) : Infinity;
+      const targetCredited = isFinitePhase ? Math.min(total, nextElapsed) : nextElapsed;
+      const effectiveDt = Math.max(0, targetCredited - lastCreditedElapsedRef.current);
+      lastCreditedElapsedRef.current = targetCredited;
+
       // Accumulate deep concentration XP & Ultradian 90-minute cycle when focusing
-      if (phase === 'focus' && dt > 0) {
-        ultradianRef.current += dt;
+      if (phase === 'focus' && effectiveDt > 0) {
+        ultradianRef.current += effectiveDt;
         if (
           settings.ultradianTrackerEnabled &&
           ultradianRef.current >= ULTRADIAN_CYCLE_SECONDS &&
@@ -819,7 +1047,7 @@ export default function App() {
           setRecoveryPromptReason('ultradian');
         }
 
-        let nextCarry = xpCarryRef.current + dt;
+        let nextCarry = xpCarryRef.current + effectiveDt;
         if (nextCarry >= XP_INTERVAL_SECONDS) {
           const earnedCount = Math.floor(nextCarry / XP_INTERVAL_SECONDS);
           const xpDelta = earnedCount * XP_PER_INTERVAL;
@@ -840,34 +1068,37 @@ export default function App() {
         }
       }
 
-      const nextElapsed = elapsedRef.current + dt;
       const presenceIntervalSec =
         Math.max(MIN_PRESENCE_INTERVAL_MINUTES, settings.presenceIntervalMinutes) * 60;
 
-      if (timerMode === 'countdown' || phase !== 'focus') {
-        const total = getPhaseTotalSeconds(phase);
-        if (nextElapsed >= total) {
-          if (phase === 'focus' && !isIgnition && settings.presenceCheckEnabled) {
-            const totalFocusForCheck = total + ignitionBonusSecondsRef.current;
-            const reachedCheckpoint = Math.floor(totalFocusForCheck / presenceIntervalSec);
-            if (reachedCheckpoint >= 1 && reachedCheckpoint > lastPromptedCheckpointRef.current) {
-              lastPromptedCheckpointRef.current = reachedCheckpoint;
-              elapsedRef.current = total;
-              setElapsedSeconds(total);
-              setIsRunning(false);
-              setPendingPresenceCheck({
-                checkpoint: reachedCheckpoint,
-                secondsLeft: PRESENCE_RESPONSE_WINDOW_SECONDS,
-                pausedForAfk: false,
-                deferredCompletion: true,
-              });
-              triggerPresenceAlert(reachedCheckpoint);
-              return false;
-            }
+      if (isFinitePhase && nextElapsed >= total) {
+        if (phase === 'focus' && !isIgnition && settings.presenceCheckEnabled) {
+          const totalFocusForCheck = total + ignitionBonusSecondsRef.current;
+          const reachedCheckpoint = Math.floor(totalFocusForCheck / presenceIntervalSec);
+          if (reachedCheckpoint >= 1 && reachedCheckpoint > lastPromptedCheckpointRef.current) {
+            lastPromptedCheckpointRef.current = reachedCheckpoint;
+            baseElapsedRef.current = total;
+            runStartEpochRef.current = null;
+            elapsedRef.current = total;
+            setElapsedSeconds(total);
+            setIsRunning(false);
+            persistActiveTimer({
+              isRunning: false,
+              baseElapsedSeconds: total,
+              runStartEpochMs: null,
+            });
+            setPendingPresenceCheck({
+              checkpoint: reachedCheckpoint,
+              secondsLeft: PRESENCE_RESPONSE_WINDOW_SECONDS,
+              pausedForAfk: false,
+              deferredCompletion: true,
+            });
+            triggerPresenceAlert(reachedCheckpoint);
+            return false;
           }
-          handleCountdownComplete();
-          return false;
         }
+        handleCountdownComplete();
+        return false;
       }
 
       if (phase === 'focus' && !isIgnition && settings.presenceCheckEnabled) {
@@ -890,7 +1121,7 @@ export default function App() {
         const beat = Math.floor(nextElapsed * 5);
         if (beat > lastBeatRef.current) {
           lastBeatRef.current = beat;
-          if (settings.tickSoundEnabled) {
+          if (settings.tickSoundEnabled && rawDt < 1.2) {
             playTickSound(settings.soundVolume, beat % 5 === 0);
           }
         }
@@ -901,7 +1132,7 @@ export default function App() {
         if (phase === 'focus') {
           setUltradianSeconds(ultradianRef.current);
         }
-        if (settings.tickSoundEnabled && settings.sweepMode !== 'highbeat') {
+        if (settings.tickSoundEnabled && settings.sweepMode !== 'highbeat' && rawDt < 1.5) {
           playTickSound(settings.soundVolume, true);
         }
         if (phase === 'focus' && wholeSec % 15 === 0) {
@@ -913,6 +1144,9 @@ export default function App() {
           setXpState(updatedXp);
           saveXpState(updatedXp);
         }
+        if (wholeSec % 5 === 0) {
+          persistActiveTimer();
+        }
       }
 
       elapsedRef.current = nextElapsed;
@@ -922,26 +1156,47 @@ export default function App() {
 
     const tickFrame = () => {
       const keepGoing = advanceTime();
-      if (keepGoing) {
+      if (keepGoing && document.visibilityState === 'visible') {
         rafId = requestAnimationFrame(tickFrame);
       }
     };
 
-    rafId = requestAnimationFrame(tickFrame);
+    // Immediate catch-up on start / foreground restore
+    const keepInitial = advanceTime();
+    if (keepInitial && document.visibilityState === 'visible') {
+      rafId = requestAnimationFrame(tickFrame);
+    }
 
-    const bgInterval = window.setInterval(() => {
+    const stopWorkerTicker = createBackgroundTicker(() => {
       advanceTime();
-    }, 200);
+    }, 250);
+
+    const handleResumeSync = () => {
+      resumeAudioContextIfNeeded();
+      const ok = advanceTime();
+      if (ok && document.visibilityState === 'visible') {
+        cancelAnimationFrame(rafId);
+        rafId = requestAnimationFrame(tickFrame);
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleResumeSync);
+    window.addEventListener('focus', handleResumeSync);
+    window.addEventListener('pageshow', handleResumeSync);
 
     return () => {
       cancelAnimationFrame(rafId);
-      window.clearInterval(bgInterval);
+      stopWorkerTicker();
+      document.removeEventListener('visibilitychange', handleResumeSync);
+      window.removeEventListener('focus', handleResumeSync);
+      window.removeEventListener('pageshow', handleResumeSync);
     };
   }, [
     getPhaseTotalSeconds,
     handleCountdownComplete,
     isIgnition,
     isRunning,
+    persistActiveTimer,
     phase,
     settings.presenceCheckEnabled,
     settings.presenceIntervalMinutes,
@@ -1021,6 +1276,9 @@ export default function App() {
     setIsIgnition(false);
     setCustomBreakSeconds(null);
     setGraceSecondsRemaining(null);
+    baseElapsedRef.current = 0;
+    runStartEpochRef.current = null;
+    lastCreditedElapsedRef.current = 0;
     elapsedRef.current = 0;
     lastSecondRef.current = 0;
     lastBeatRef.current = 0;
@@ -1042,6 +1300,7 @@ export default function App() {
       ultradianPromptShownRef.current = false;
       setUltradianSeconds(0);
     }
+    clearActiveTimerSnapshot();
     setResetNonce((n) => n + 1);
   }, [phase]);
 
@@ -1052,6 +1311,9 @@ export default function App() {
     setIsIgnition(false);
     setCustomBreakSeconds(null);
     setGraceSecondsRemaining(null);
+    baseElapsedRef.current = 0;
+    runStartEpochRef.current = null;
+    lastCreditedElapsedRef.current = 0;
     elapsedRef.current = 0;
     lastSecondRef.current = 0;
     lastBeatRef.current = 0;
@@ -1069,9 +1331,11 @@ export default function App() {
     setPhase('focus');
     setTimerMode(nextMode);
     saveTimerMode(nextMode);
+    clearActiveTimerSnapshot();
   };
 
   const handleStartIgnition = () => {
+    const now = Date.now();
     setView('dashboard');
     setTimerMode('countdown');
     saveTimerMode('countdown');
@@ -1079,6 +1343,9 @@ export default function App() {
     setIsIgnition(true);
     setCustomBreakSeconds(null);
     setGraceSecondsRemaining(null);
+    baseElapsedRef.current = 0;
+    runStartEpochRef.current = now;
+    lastCreditedElapsedRef.current = 0;
     elapsedRef.current = 0;
     lastSecondRef.current = 0;
     lastBeatRef.current = 0;
@@ -1092,8 +1359,18 @@ export default function App() {
     setPendingPresenceCheck(null);
     setElapsedSeconds(0);
     setDistractions(0);
-    lastTimestampRef.current = Date.now();
+    lastTimestampRef.current = now;
     setIsRunning(true);
+    persistActiveTimer({
+      isRunning: true,
+      phase: 'focus',
+      timerMode: 'countdown',
+      isIgnition: true,
+      customBreakSeconds: null,
+      baseElapsedSeconds: 0,
+      runStartEpochMs: now,
+      distractions: 0,
+    });
   };
 
   const handleSelectCountdownPhase = (targetPhase: PhaseType) => {
@@ -1101,6 +1378,9 @@ export default function App() {
     setIsIgnition(false);
     setCustomBreakSeconds(null);
     setGraceSecondsRemaining(null);
+    baseElapsedRef.current = 0;
+    runStartEpochRef.current = null;
+    lastCreditedElapsedRef.current = 0;
     elapsedRef.current = 0;
     lastSecondRef.current = 0;
     lastBeatRef.current = 0;
@@ -1116,6 +1396,15 @@ export default function App() {
     setDistractions(0);
     lastTimestampRef.current = null;
     setPhase(targetPhase);
+    persistActiveTimer({
+      isRunning: false,
+      phase: targetPhase,
+      isIgnition: false,
+      customBreakSeconds: null,
+      baseElapsedSeconds: 0,
+      runStartEpochMs: null,
+      distractions: 0,
+    });
     setResetNonce((n) => n + 1);
   };
 
@@ -1143,6 +1432,9 @@ export default function App() {
       setIsIgnition(false);
       setCustomBreakSeconds(null);
       setGraceSecondsRemaining(null);
+      baseElapsedRef.current = 0;
+      runStartEpochRef.current = null;
+      lastCreditedElapsedRef.current = 0;
       elapsedRef.current = 0;
       lastSecondRef.current = 0;
       lastBeatRef.current = 0;
@@ -1157,7 +1449,11 @@ export default function App() {
   };
 
   const handleFinishCountUp = (startEarnedBreak: boolean) => {
-    const totalSec = elapsedSeconds + ignitionBonusSecondsRef.current;
+    const exactNow =
+      isRunning && runStartEpochRef.current !== null
+        ? baseElapsedRef.current + Math.max(0, (Date.now() - runStartEpochRef.current) / 1000)
+        : elapsedSeconds;
+    const totalSec = exactNow + ignitionBonusSecondsRef.current;
     if (totalSec >= 5) {
       triggerHaptic('complete', settings.hapticsEnabled);
       const { bonusXp, labels } = evaluateCompletionXpBonuses(totalSec);
@@ -1170,9 +1466,8 @@ export default function App() {
       Math.floor(totalSec / Math.max(2, settings.flowtimeRatio)),
     );
 
-    setIsRunning(false);
-    setIsIgnition(false);
-    setGraceSecondsRemaining(null);
+    baseElapsedRef.current = 0;
+    lastCreditedElapsedRef.current = 0;
     elapsedRef.current = 0;
     lastSecondRef.current = 0;
     lastBeatRef.current = 0;
@@ -1186,10 +1481,14 @@ export default function App() {
     setPendingPresenceCheck(null);
     setElapsedSeconds(0);
     setDistractions(0);
-    lastTimestampRef.current = null;
+    setIsIgnition(false);
+    setGraceSecondsRemaining(null);
     setResetNonce((n) => n + 1);
 
     if (startEarnedBreak && totalSec >= 60) {
+      const now = Date.now();
+      runStartEpochRef.current = now;
+      lastTimestampRef.current = now;
       setConsecutiveFocusBlocks(0);
       setRecoveryPromptReason(null);
       ultradianRef.current = 0;
@@ -1198,23 +1497,40 @@ export default function App() {
       setCustomBreakSeconds(earnedBreakSec);
       setPhase('shortBreak');
       setIsRunning(true);
-    } else if (totalSec >= 60) {
-      const nextConsecutive = consecutiveFocusBlocks + 1;
-      setConsecutiveFocusBlocks(nextConsecutive);
-      if (settings.antiBurnoutEnabled && nextConsecutive >= 3) {
-        setRecoveryPromptReason('burnout');
-      } else if (
-        settings.ultradianTrackerEnabled &&
-        ultradianRef.current >= ULTRADIAN_CYCLE_SECONDS &&
-        !ultradianPromptShownRef.current
-      ) {
-        ultradianPromptShownRef.current = true;
-        setRecoveryPromptReason('ultradian');
+      persistActiveTimer({
+        isRunning: true,
+        phase: 'shortBreak',
+        isIgnition: false,
+        consecutiveFocusBlocks: 0,
+        customBreakSeconds: earnedBreakSec,
+        baseElapsedSeconds: 0,
+        runStartEpochMs: now,
+        distractions: 0,
+      });
+    } else {
+      runStartEpochRef.current = null;
+      lastTimestampRef.current = null;
+      setIsRunning(false);
+      clearActiveTimerSnapshot();
+      if (totalSec >= 60) {
+        const nextConsecutive = consecutiveFocusBlocks + 1;
+        setConsecutiveFocusBlocks(nextConsecutive);
+        if (settings.antiBurnoutEnabled && nextConsecutive >= 3) {
+          setRecoveryPromptReason('burnout');
+        } else if (
+          settings.ultradianTrackerEnabled &&
+          ultradianRef.current >= ULTRADIAN_CYCLE_SECONDS &&
+          !ultradianPromptShownRef.current
+        ) {
+          ultradianPromptShownRef.current = true;
+          setRecoveryPromptReason('ultradian');
+        }
       }
     }
   };
 
   const handleStartRecoveryBreak = () => {
+    const now = Date.now();
     setRecoveryPromptReason(null);
     setConsecutiveFocusBlocks(0);
     setGraceSecondsRemaining(null);
@@ -1222,13 +1538,24 @@ export default function App() {
     ultradianPromptShownRef.current = false;
     setUltradianSeconds(0);
     setCustomBreakSeconds(10 * 60);
+    baseElapsedRef.current = 0;
+    runStartEpochRef.current = now;
+    lastCreditedElapsedRef.current = 0;
     elapsedRef.current = 0;
     lastSecondRef.current = 0;
     lastBeatRef.current = 0;
     setElapsedSeconds(0);
     setPhase('shortBreak');
-    lastTimestampRef.current = Date.now();
+    lastTimestampRef.current = now;
     setIsRunning(true);
+    persistActiveTimer({
+      isRunning: true,
+      phase: 'shortBreak',
+      consecutiveFocusBlocks: 0,
+      customBreakSeconds: 10 * 60,
+      baseElapsedSeconds: 0,
+      runStartEpochMs: now,
+    });
   };
 
   const handleLogDistraction = useCallback(() => {
@@ -1241,8 +1568,12 @@ export default function App() {
     } else {
       urgeBucketsRef.current.late += 1;
     }
-    setDistractions((d) => d + 1);
-  }, [phase]);
+    setDistractions((d) => {
+      const nextD = d + 1;
+      persistActiveTimer({ distractions: nextD });
+      return nextD;
+    });
+  }, [persistActiveTimer, phase]);
 
   const handleActivateStreakShield = useCallback((targetDayKey: string) => {
     if (totalXpRef.current < STREAK_SHIELD_COST_XP) return;
@@ -1318,40 +1649,6 @@ export default function App() {
     return true;
   }, []);
 
-  const handleScrubMinutes = useCallback(
-    (deltaMinutes: number) => {
-      if (isRunning || isIgnition || elapsedRef.current >= 1 || deltaMinutes === 0) return;
-      triggerHaptic('light', settings.hapticsEnabled);
-      if (settings.soundEnabled) {
-        playTickSound(settings.soundVolume, true);
-      }
-      if (timerMode === 'countup' && phase === 'focus') {
-        const next = Math.max(5, Math.min(240, settings.countUpTargetMinutes + deltaMinutes));
-        const updated = { ...settings, countUpTargetMinutes: next };
-        setSettings(updated);
-        saveSettings(updated);
-        return;
-      }
-      if (phase === 'focus') {
-        const next = Math.max(1, Math.min(180, settings.focusMinutes + deltaMinutes));
-        const updated = { ...settings, focusMinutes: next, adaptiveLadderEnabled: false };
-        setSettings(updated);
-        saveSettings(updated);
-      } else if (phase === 'shortBreak') {
-        const next = Math.max(1, Math.min(60, settings.shortBreakMinutes + deltaMinutes));
-        const updated = { ...settings, shortBreakMinutes: next };
-        setSettings(updated);
-        saveSettings(updated);
-      } else {
-        const next = Math.max(1, Math.min(90, settings.longBreakMinutes + deltaMinutes));
-        const updated = { ...settings, longBreakMinutes: next };
-        setSettings(updated);
-        saveSettings(updated);
-      }
-    },
-    [isIgnition, isRunning, phase, settings, timerMode],
-  );
-
   const requiresHoldReset =
     settings.holdToAbandonEnabled && phase === 'focus' && elapsedSeconds >= 10;
 
@@ -1393,8 +1690,9 @@ export default function App() {
   }, [handleReset, requiresHoldReset, settings.hapticsEnabled]);
 
   const handleAddStudiedSession = useCallback(
-    (minutes: number, completedAtIso: string) => {
+    (minutes: number, completedAtIso: string, anchorNote?: string) => {
       const cleanMin = Math.max(1, Math.min(720, Math.round(minutes)));
+      const cleanAnchor = anchorNote?.trim();
       const newRecord: SessionRecord = {
         id: `manual-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
         type: 'focus',
@@ -1402,6 +1700,7 @@ export default function App() {
         source: 'manual',
         durationSeconds: cleanMin * 60,
         completedAt: completedAtIso,
+        ...(cleanAnchor ? { anchor: cleanAnchor } : {}),
         xpEarned: 0,
       };
       setSessions((prev) => {
@@ -1414,6 +1713,45 @@ export default function App() {
     },
     [],
   );
+
+  const openQuickAddModal = useCallback(() => {
+    triggerHaptic('light', settings.hapticsEnabled);
+    setQuickAddDate(getLocalDayKey());
+    setQuickAddAnchor(sessionAnchor);
+    setShowQuickAddTime(true);
+  }, [sessionAnchor, settings.hapticsEnabled]);
+
+  const handleSubmitQuickAdd = useCallback(() => {
+    const cleanMin = Math.max(1, Math.min(720, Math.round(quickAddMinutes) || 1));
+    const dayStr = quickAddDate || getLocalDayKey();
+    const now = new Date();
+    const isToday = dayStr === getLocalDayKey(now);
+    const iso = isToday
+      ? now.toISOString()
+      : new Date(`${dayStr}T12:00:00`).toISOString();
+    handleAddStudiedSession(cleanMin, iso, quickAddAnchor);
+    triggerHaptic('confirm', settings.hapticsEnabled);
+    setShowQuickAddTime(false);
+    setQuickAddToast(`+${formatHoursMinutes(cleanMin)} added to ${isToday ? 'Today' : dayStr}`);
+    window.setTimeout(() => setQuickAddToast(null), 2600);
+  }, [
+    handleAddStudiedSession,
+    quickAddAnchor,
+    quickAddDate,
+    quickAddMinutes,
+    settings.hapticsEnabled,
+  ]);
+
+  useEffect(() => {
+    if (!showQuickAddTime) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setShowQuickAddTime(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showQuickAddTime]);
 
   const handleDeleteSession = useCallback((sessionId: string) => {
     setSessions((prev) => {
@@ -1608,14 +1946,18 @@ export default function App() {
               </motion.button>
             </div>
 
-            {/* Top-Right: Daily Goal Arc + Fresh Daily Studied Readout + XP */}
-            <div
-              className={`fixed top-[max(1rem,env(safe-area-inset-top))] right-4 sm:top-6 sm:right-6 z-30 flex items-center gap-2.5 text-right transition-opacity duration-500 ${chromeOpacityClass}`}
-              title={`Today's measured time (${currentDayKey}) · ${dailyGoalProgressPct}% of ${formatHoursMinutes(settings.dailyGoalMinutes)} daily goal · ${Math.floor(xpState.carryFocusSeconds / 60)}/30m toward next +5 XP`}
+            {/* Top-Right: Priority Quick Add + Daily Goal Arc + Fresh Daily Studied Readout */}
+            <button
+              type="button"
+              onClick={openQuickAddModal}
+              className={`fixed top-[max(1rem,env(safe-area-inset-top))] right-4 sm:top-6 sm:right-6 z-30 flex items-center gap-2.5 text-right transition-opacity duration-500 cursor-pointer group ${chromeOpacityClass}`}
+              title={`Tap to add studied time · ${dailyGoalProgressPct}% of ${formatHoursMinutes(settings.dailyGoalMinutes)} daily goal`}
+              aria-label="Open quick add studied time"
             >
               <div>
-                <div className="text-xs sm:text-sm font-bold font-mono-tabular tracking-tight text-black dark:text-white">
-                  Today · {formatHoursMinutes(todayLiveMinutes)}
+                <div className="text-xs sm:text-sm font-bold font-mono-tabular tracking-tight text-black dark:text-white flex items-center justify-end gap-1">
+                  <span>Today · {formatHoursMinutes(todayLiveMinutes)}</span>
+                  <Plus className="w-3.5 h-3.5 opacity-60 group-hover:opacity-100 transition-opacity" />
                 </div>
                 <div className="text-[11px] font-bold font-mono-tabular text-black/75 dark:text-white/80">
                   {dailyGoalProgressPct}% of {formatHoursMinutes(settings.dailyGoalMinutes)} · {xpState.totalXp} XP
@@ -1672,7 +2014,7 @@ export default function App() {
                   {dailyGoalProgressPct}
                 </text>
               </svg>
-            </div>
+            </button>
 
             {/* Zero-scroll Centered Dashboard Viewport */}
             <main className="relative z-10 h-full w-full flex flex-col items-center justify-between px-4 sm:px-6 pt-[max(4rem,calc(env(safe-area-inset-top)+3.25rem))] pb-[max(1.1rem,env(safe-area-inset-bottom))] sm:pt-7 sm:pb-6">
@@ -1779,7 +2121,6 @@ export default function App() {
                   isRunning={isRunning}
                   isIgnition={isIgnition}
                   onToggleRun={handleToggleRun}
-                  onScrubMinutes={handleScrubMinutes}
                   resetNonce={resetNonce}
                   displaySeconds={displaySeconds}
                   elapsedSeconds={elapsedSeconds}
@@ -1954,6 +2295,21 @@ export default function App() {
                         </span>
                       </motion.button>
 
+                      {/* Priority Quick Add Studied Time */}
+                      <motion.button
+                        type="button"
+                        whileHover={{ scale: 1.05 }}
+                        whileTap={{ scale: 0.94 }}
+                        transition={{ duration: 0.14 }}
+                        onClick={openQuickAddModal}
+                        aria-label="Add studied time"
+                        title="Log already studied time"
+                        className="h-9 px-3.5 inline-flex items-center justify-center gap-1.5 rounded-xl border-2 border-black dark:border-white bg-black text-white dark:bg-white dark:text-black hover:bg-white hover:text-black dark:hover:bg-black dark:hover:text-white text-xs font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 shadow-[0_6px_18px_rgba(0,0,0,0.12)] dark:shadow-[0_6px_18px_rgba(255,255,255,0.08)]"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>Add Time</span>
+                      </motion.button>
+
                       {phase !== 'focus' && (
                         <motion.button
                           type="button"
@@ -2120,6 +2476,191 @@ export default function App() {
                 )}
               </form>
             </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Quick Add Confirmation Toast */}
+      <AnimatePresence>
+        {view === 'dashboard' && quickAddToast && (
+          <motion.div
+            initial={{ opacity: 0, y: 12, scale: 0.95 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 8, scale: 0.95 }}
+            transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+            className="fixed bottom-[max(5.5rem,calc(env(safe-area-inset-bottom)+5.25rem))] left-1/2 -translate-x-1/2 z-40 rounded-xl border-2 border-black dark:border-white bg-black text-white dark:bg-white dark:text-black px-4 py-2 text-xs font-bold font-mono-tabular shadow-[0_14px_34px_rgba(0,0,0,0.22)] whitespace-nowrap"
+          >
+            {quickAddToast}
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Priority Quick Add Studied Time Modal */}
+      <AnimatePresence>
+        {showQuickAddTime && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.2 }}
+            onClick={() => setShowQuickAddTime(false)}
+            className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/45 dark:bg-black/70 backdrop-blur-sm p-3 sm:p-6"
+          >
+            <motion.div
+              initial={{ opacity: 0, y: 28, scale: 0.97 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 20, scale: 0.97 }}
+              transition={{ type: 'spring', stiffness: 360, damping: 32 }}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-md rounded-2xl border-2 border-black dark:border-white bg-white dark:bg-black text-black dark:text-white p-5 space-y-4 shadow-[0_24px_64px_rgba(0,0,0,0.3)]"
+              role="dialog"
+              aria-modal="true"
+              aria-label="Add studied time"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h2 className="text-base font-extrabold tracking-tight">Add Studied Time</h2>
+                  <p className="text-xs text-black/65 dark:text-white/70 mt-0.5">
+                    Logs directly to Today&apos;s Goal and Analytics charts.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowQuickAddTime(false)}
+                  aria-label="Close add time modal"
+                  className="w-8 h-8 rounded-lg border border-black/20 dark:border-white/25 inline-flex items-center justify-center hover:bg-black hover:text-white dark:hover:bg-white dark:hover:text-black transition-colors cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  handleSubmitQuickAdd();
+                }}
+                className="space-y-4"
+              >
+                <div className="grid grid-cols-3 gap-2">
+                  {[15, 30, 45, 60, 90, 120].map((preset) => {
+                    const selected = quickAddMinutes === preset;
+                    return (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => setQuickAddMinutes(preset)}
+                        className={`py-2 px-3 rounded-xl border-2 text-xs font-bold font-mono-tabular transition-colors cursor-pointer ${
+                          selected
+                            ? 'border-black dark:border-white bg-black text-white dark:bg-white dark:text-black'
+                            : 'border-black/20 dark:border-white/25 bg-white text-black dark:bg-black dark:text-white hover:border-black dark:hover:border-white'
+                        }`}
+                      >
+                        +{formatHoursMinutes(preset)}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-xs font-bold">
+                    <span>Custom Duration</span>
+                    <span className="font-mono-tabular">{formatHoursMinutes(quickAddMinutes)}</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      aria-label="Decrease duration 5 minutes"
+                      onClick={() => setQuickAddMinutes((v) => Math.max(1, v - 5))}
+                      className="w-10 h-10 rounded-xl border-2 border-black dark:border-white inline-flex items-center justify-center hover:bg-black hover:text-white dark:hover:bg-white dark:hover:text-black transition-colors cursor-pointer shrink-0"
+                    >
+                      <Minus className="w-4 h-4" />
+                    </button>
+                    <input
+                      type="number"
+                      min={1}
+                      max={720}
+                      value={quickAddMinutes}
+                      onChange={(e) =>
+                        setQuickAddMinutes(Math.max(1, Math.min(720, Number(e.target.value) || 1)))
+                      }
+                      className="flex-1 min-w-0 h-10 px-3 rounded-xl border-2 border-black dark:border-white bg-white dark:bg-black text-center text-sm font-extrabold font-mono-tabular"
+                    />
+                    <button
+                      type="button"
+                      aria-label="Increase duration 5 minutes"
+                      onClick={() => setQuickAddMinutes((v) => Math.min(720, v + 5))}
+                      className="w-10 h-10 rounded-xl border-2 border-black dark:border-white inline-flex items-center justify-center hover:bg-black hover:text-white dark:hover:bg-white dark:hover:text-black transition-colors cursor-pointer shrink-0"
+                    >
+                      <Plus className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between text-[11px] font-bold">
+                      <span>Date</span>
+                      <span className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setQuickAddDate(getLocalDayKey())}
+                          className="underline cursor-pointer"
+                        >
+                          Today
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const y = new Date();
+                            y.setDate(y.getDate() - 1);
+                            setQuickAddDate(getLocalDayKey(y));
+                          }}
+                          className="underline cursor-pointer"
+                        >
+                          Yesterday
+                        </button>
+                      </span>
+                    </div>
+                    <input
+                      type="date"
+                      value={quickAddDate}
+                      max={getLocalDayKey()}
+                      onChange={(e) => setQuickAddDate(e.target.value)}
+                      className="w-full h-9 px-2.5 rounded-xl border-2 border-black/25 dark:border-white/30 bg-white dark:bg-black text-xs font-bold font-mono-tabular"
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="block text-[11px] font-bold">Session Note (optional)</label>
+                    <input
+                      type="text"
+                      maxLength={48}
+                      value={quickAddAnchor}
+                      onChange={(e) => setQuickAddAnchor(e.target.value)}
+                      placeholder="e.g. Chapter 4 review"
+                      className="w-full h-9 px-2.5 rounded-xl border-2 border-black/25 dark:border-white/30 bg-white dark:bg-black text-xs font-semibold"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setShowQuickAddTime(false)}
+                    className="h-10 px-4 rounded-xl border-2 border-black/25 dark:border-white/30 text-xs font-bold hover:border-black dark:hover:border-white transition-colors cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    className="flex-1 h-10 px-4 rounded-xl border-2 border-black dark:border-white bg-black text-white dark:bg-white dark:text-black text-xs font-extrabold hover:bg-white hover:text-black dark:hover:bg-black dark:hover:text-white transition-colors cursor-pointer inline-flex items-center justify-center gap-1.5"
+                  >
+                    <Check className="w-4 h-4" />
+                    <span>Add {formatHoursMinutes(quickAddMinutes)}</span>
+                  </button>
+                </div>
+              </form>
+            </motion.div>
           </motion.div>
         )}
       </AnimatePresence>

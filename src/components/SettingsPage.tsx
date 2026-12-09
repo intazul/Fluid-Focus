@@ -385,7 +385,8 @@ export function SettingsPage({
                       [
                         { id: 'digital', label: 'Digital' },
                         { id: 'both', label: 'Hybrid Wave' },
-                        { id: 'analogue', label: 'Analogue' },
+                        { id: 'analogue', label: 'Tourbillon' },
+                        { id: 'orbital', label: 'Orbital' },
                         { id: 'splitflap', label: 'Split-Flap' },
                         { id: 'chronograph', label: 'Chronograph' },
                         { id: 'eclipse', label: 'Eclipse' },
