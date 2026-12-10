@@ -1,18 +1,18 @@
 import {
-  BarChart3,
-  BookOpen,
+  AlarmClock,
   Check,
   Coffee,
+  LayoutGrid,
   Minus,
-  Moon,
+  Pause,
   Pencil,
+  Play,
   Plus,
   RotateCcw,
-  Settings,
   ShieldCheck,
+  Shirt,
+  SlidersHorizontal,
   Smartphone,
-  Sun,
-  Wind,
   X,
 } from 'lucide-react';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
@@ -20,12 +20,15 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnalyticsPage } from './components/AnalyticsPage';
 import { ClockDisplay } from './components/ClockDisplay';
 import { EditPage } from './components/EditPage';
+import { CLOCK_FONTS, FLIP_SKINS, getFlipSkinPalette } from './components/FlipClockDisplay';
 import { SettingsPage } from './components/SettingsPage';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
 import {
   ADAPTIVE_LADDER_MINUTES,
   AppView,
+  ClockFontStyle,
   ClockFormat,
+  FlipSkin,
   MIN_PRESENCE_INTERVAL_MINUTES,
   PRESENCE_RESPONSE_WINDOW_SECONDS,
   PhaseType,
@@ -45,7 +48,6 @@ import {
 import { createBackgroundTicker } from './utils/backgroundTimer';
 import { triggerHaptic } from './utils/haptics';
 import {
-  playBreathPhaseCue,
   playCompletionChime,
   playMilestoneChime,
   playPresenceConfirmChime,
@@ -168,6 +170,29 @@ function AnimatedXpCount({ target }: { target: number }) {
   return <>{display}</>;
 }
 
+function GlobeClockIcon({ className = 'w-5 h-5' }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.85"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+      aria-hidden="true"
+    >
+      <path d="M20.5 11.2A8.5 8.5 0 1 0 11.2 20.5" />
+      <path d="M3.6 9.5h16.2" />
+      <path d="M3.6 14.5h7.2" />
+      <path d="M12 3.5a12.5 12.5 0 0 0 0 17" />
+      <path d="M12 3.5a12.5 12.5 0 0 1 3.4 8.2" />
+      <circle cx="17" cy="17" r="4.25" fill="currentColor" fillOpacity="0.16" />
+      <path d="M17 15.1v2.1l1.4 0.9" />
+    </svg>
+  );
+}
+
 export default function App() {
   const initialSnapshotRef = useRef(loadActiveTimerSnapshot());
   const snap = initialSnapshotRef.current;
@@ -215,11 +240,10 @@ export default function App() {
   const [sessionAnchor, setSessionAnchor] = useState<string>(() => loadSessionAnchor());
   const [resumeCue, setResumeCue] = useState<string>(() => loadResumeCue());
   const [nextStepDraft, setNextStepDraft] = useState<string>('');
-  const [showBreathProtocol, setShowBreathProtocol] = useState<boolean>(false);
-  const [breathTickMs, setBreathTickMs] = useState<number>(0);
   const [holdResetProgress, setHoldResetProgress] = useState<number>(0);
   const [holdResetHint, setHoldResetHint] = useState<boolean>(false);
   const [showQuickAddTime, setShowQuickAddTime] = useState<boolean>(false);
+  const [dashboardDrawer, setDashboardDrawer] = useState<'timer' | 'skin' | null>(null);
   const [quickAddMinutes, setQuickAddMinutes] = useState<number>(30);
   const [quickAddDate, setQuickAddDate] = useState<string>(() => getLocalDayKey());
   const [quickAddAnchor, setQuickAddAnchor] = useState<string>('');
@@ -349,33 +373,10 @@ export default function App() {
     if (metaTheme) {
       metaTheme.setAttribute(
         'content',
-        theme === 'dark' ? '#000000' : theme === 'eink' ? '#f2efe8' : '#ffffff',
+        theme === 'dark' ? '#000000' : theme === 'eink' ? '#f2efe6' : '#ffffff',
       );
     }
   }, [theme]);
-
-  // Enforce portrait orientation on Android / mobile handhelds
-  const enforceMobilePortraitFullscreen = useCallback(() => {
-    if (typeof window === 'undefined') return;
-    const isTouchHandheld =
-      window.matchMedia('(pointer: coarse)').matches || /android/i.test(navigator.userAgent);
-    if (!isTouchHandheld) return;
-
-    const orientation = window.screen?.orientation as
-      | (ScreenOrientation & { lock?: (mode: string) => Promise<void> })
-      | undefined;
-
-    if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
-      void document.documentElement
-        .requestFullscreen({ navigationUI: 'hide' })
-        .then(() => orientation?.lock?.('portrait').catch(() => {}))
-        .catch(() => {
-          orientation?.lock?.('portrait').catch(() => {});
-        });
-    } else {
-      orientation?.lock?.('portrait').catch(() => {});
-    }
-  }, []);
 
   // Real-time cross-tab synchronization
   useEffect(() => {
@@ -528,11 +529,14 @@ export default function App() {
       lastTimestampRef.current = now;
       setFinishXpSummary(null);
       setGraceSecondsRemaining(null);
-      enforceMobilePortraitFullscreen();
-      persistActiveTimer({
-        isRunning: true,
-        baseElapsedSeconds: baseElapsedRef.current,
-        runStartEpochMs: now,
+      setIsRunning(true);
+      const snapshotBase = baseElapsedRef.current;
+      queueMicrotask(() => {
+        persistActiveTimer({
+          isRunning: true,
+          baseElapsedSeconds: snapshotBase,
+          runStartEpochMs: now,
+        });
       });
     } else {
       const now = Date.now();
@@ -548,15 +552,16 @@ export default function App() {
       if (settings.gracePauseEnabled && phase === 'focus' && exactElapsed > 0) {
         setGraceSecondsRemaining(GRACE_PAUSE_SECONDS);
       }
-      persistActiveTimer({
-        isRunning: false,
-        baseElapsedSeconds: exactElapsed,
-        runStartEpochMs: null,
+      setIsRunning(false);
+      queueMicrotask(() => {
+        persistActiveTimer({
+          isRunning: false,
+          baseElapsedSeconds: exactElapsed,
+          runStartEpochMs: null,
+        });
       });
     }
-    setIsRunning(nextRunning);
   }, [
-    enforceMobilePortraitFullscreen,
     isRunning,
     pendingPresenceCheck?.deferredCompletion,
     pendingPresenceCheck?.pausedForAfk,
@@ -625,38 +630,6 @@ export default function App() {
     settings.ambientVolume,
     view,
   ]);
-
-  // Close Box Breathing protocol automatically when returning to focus
-  useEffect(() => {
-    if (phase === 'focus' && showBreathProtocol) {
-      setShowBreathProtocol(false);
-    }
-  }, [phase, showBreathProtocol]);
-
-  // Guided 4-4-4-4 Box Breathing loop
-  useEffect(() => {
-    if (!showBreathProtocol) return;
-    const start = performance.now();
-    let lastStage = -1;
-    let raf = 0;
-
-    const tick = (now: number) => {
-      const elapsed = now - start;
-      setBreathTickMs(elapsed);
-      const stageIdx = Math.floor((elapsed % 16000) / 4000);
-      if (stageIdx !== lastStage) {
-        lastStage = stageIdx;
-        if (settings.soundEnabled) {
-          const stages = ['inhale', 'hold1', 'exhale', 'hold2'] as const;
-          playBreathPhaseCue(stages[stageIdx], settings.soundVolume);
-        }
-      }
-      raf = requestAnimationFrame(tick);
-    };
-
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
-  }, [settings.soundEnabled, settings.soundVolume, showBreathProtocol]);
 
   useEffect(() => {
     return () => {
@@ -1117,17 +1090,20 @@ export default function App() {
       }
 
       const wholeSec = Math.floor(nextElapsed);
+      let beatAdvanced = false;
       if (settings.sweepMode === 'highbeat') {
         const beat = Math.floor(nextElapsed * 5);
         if (beat > lastBeatRef.current) {
           lastBeatRef.current = beat;
+          beatAdvanced = true;
           if (settings.tickSoundEnabled && rawDt < 1.2) {
             playTickSound(settings.soundVolume, beat % 5 === 0);
           }
         }
       }
 
-      if (wholeSec > lastSecondRef.current) {
+      const secondChanged = wholeSec > lastSecondRef.current;
+      if (secondChanged) {
         lastSecondRef.current = wholeSec;
         if (phase === 'focus') {
           setUltradianSeconds(ultradianRef.current);
@@ -1150,9 +1126,26 @@ export default function App() {
       }
 
       elapsedRef.current = nextElapsed;
-      setElapsedSeconds(nextElapsed);
+
+      // Only re-render React at 60fps when a smooth sweeping circular dial is actually visible;
+      // Flip Clock, Digital, Split-Flap, and 1Hz Tick only need 1Hz updates (zero-lag).
+      const needsSmoothRafState =
+        settings.sweepMode === 'smooth' &&
+        clockFormat !== 'flipcard' &&
+        clockFormat !== 'digital' &&
+        clockFormat !== 'splitflap';
+
+      if (needsSmoothRafState || secondChanged || (settings.sweepMode === 'highbeat' && beatAdvanced)) {
+        setElapsedSeconds(nextElapsed);
+      }
       return true;
     };
+
+    const usesRafLoop =
+      settings.sweepMode === 'smooth' &&
+      clockFormat !== 'flipcard' &&
+      clockFormat !== 'digital' &&
+      clockFormat !== 'splitflap';
 
     const tickFrame = () => {
       const keepGoing = advanceTime();
@@ -1163,18 +1156,21 @@ export default function App() {
 
     // Immediate catch-up on start / foreground restore
     const keepInitial = advanceTime();
-    if (keepInitial && document.visibilityState === 'visible') {
+    setElapsedSeconds(elapsedRef.current);
+    if (keepInitial && usesRafLoop && document.visibilityState === 'visible') {
       rafId = requestAnimationFrame(tickFrame);
     }
 
+    const tickerMs = settings.sweepMode === 'highbeat' ? 180 : 250;
     const stopWorkerTicker = createBackgroundTicker(() => {
       advanceTime();
-    }, 250);
+    }, tickerMs);
 
     const handleResumeSync = () => {
       resumeAudioContextIfNeeded();
       const ok = advanceTime();
-      if (ok && document.visibilityState === 'visible') {
+      setElapsedSeconds(elapsedRef.current);
+      if (ok && usesRafLoop && document.visibilityState === 'visible') {
         cancelAnimationFrame(rafId);
         rafId = requestAnimationFrame(tickFrame);
       }
@@ -1192,6 +1188,7 @@ export default function App() {
       window.removeEventListener('pageshow', handleResumeSync);
     };
   }, [
+    clockFormat,
     getPhaseTotalSeconds,
     handleCountdownComplete,
     isIgnition,
@@ -1558,23 +1555,6 @@ export default function App() {
     });
   };
 
-  const handleLogDistraction = useCallback(() => {
-    if (phase !== 'focus') return;
-    const sec = elapsedRef.current;
-    if (sec < 600) {
-      urgeBucketsRef.current.early += 1;
-    } else if (sec < 1200) {
-      urgeBucketsRef.current.mid += 1;
-    } else {
-      urgeBucketsRef.current.late += 1;
-    }
-    setDistractions((d) => {
-      const nextD = d + 1;
-      persistActiveTimer({ distractions: nextD });
-      return nextD;
-    });
-  }, [persistActiveTimer, phase]);
-
   const handleActivateStreakShield = useCallback((targetDayKey: string) => {
     if (totalXpRef.current < STREAK_SHIELD_COST_XP) return;
     if (shieldedDaysRef.current.includes(targetDayKey)) return;
@@ -1743,15 +1723,28 @@ export default function App() {
   ]);
 
   useEffect(() => {
-    if (!showQuickAddTime) return;
+    if (!showQuickAddTime && !dashboardDrawer && view !== 'dashboard') return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        setShowQuickAddTime(false);
+        if (showQuickAddTime) setShowQuickAddTime(false);
+        else if (dashboardDrawer) setDashboardDrawer(null);
+        return;
+      }
+      if (
+        e.code === 'Space' &&
+        view === 'dashboard' &&
+        !showQuickAddTime &&
+        !(e.target instanceof HTMLInputElement) &&
+        !(e.target instanceof HTMLTextAreaElement) &&
+        !(e.target instanceof HTMLButtonElement)
+      ) {
+        e.preventDefault();
+        handleToggleRun();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [showQuickAddTime]);
+  }, [dashboardDrawer, handleToggleRun, showQuickAddTime, view]);
 
   const handleDeleteSession = useCallback((sessionId: string) => {
     setSessions((prev) => {
@@ -1777,17 +1770,36 @@ export default function App() {
     Math.round((xpState.carryFocusSeconds / XP_INTERVAL_SECONDS) * 100),
   );
 
+  const isEink = theme === 'eink';
+  const drawerSurfaceClass = isEink
+    ? 'border border-[#171614]/25 bg-[#EDE8DC] text-[#171614] shadow-[0_12px_28px_rgba(23,22,20,0.16)]'
+    : 'border border-black/12 dark:border-white/14 bg-[#F6F6F4] dark:bg-[#141414] shadow-[0_20px_50px_rgba(0,0,0,0.34)]';
+  const dockSurfaceClass = isEink
+    ? 'bg-[#E5DFD2] border border-[#171614]/22 shadow-[0_4px_0_rgba(23,22,20,0.12)]'
+    : 'bg-[#EFEFED] dark:bg-[#121212] border border-black/[0.08] dark:border-white/[0.07] shadow-[0_12px_32px_rgba(0,0,0,0.12)] dark:shadow-[0_14px_36px_rgba(0,0,0,0.75)]';
+  const dockTileIdleClass = isEink
+    ? 'bg-[#F6F3EA] text-[#171614] border border-[#171614]/15 hover:bg-[#FAF8F2]'
+    : 'bg-white dark:bg-[#1E1E1E] text-[#181818] dark:text-[#D8D8D8] hover:opacity-85';
+  const dockTileActiveClass = isEink
+    ? 'bg-[#1D1C19] text-[#F4F1E8] border border-[#1D1C19]'
+    : 'bg-black text-white dark:bg-white dark:text-black';
+
   return (
     <MotionConfig reducedMotion="user">
-      <div className="relative min-h-dvh w-full overflow-x-clip bg-white dark:bg-black transition-colors duration-300">
-        <AnimatePresence mode="popLayout" initial={false}>
+      <motion.div
+        initial={{ opacity: 0, scale: 0.986 }}
+        animate={{ opacity: 1, scale: 1 }}
+        transition={{ duration: 0.36, ease: [0.22, 1, 0.36, 1] }}
+        className="relative min-h-dvh w-full overflow-x-clip bg-white dark:bg-black transition-colors duration-300"
+      >
+        <AnimatePresence mode="wait" initial={false}>
           {view === 'analytics' && (
             <motion.div
               key="view-analytics"
-              initial={{ opacity: 0, y: 18, scale: 0.99 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: 12, scale: 0.99 }}
-              transition={{ duration: 0.34, ease: [0.22, 1, 0.36, 1] }}
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: 6 }}
+              transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
               className="w-full will-change-transform"
             >
               <AnalyticsPage
@@ -1808,10 +1820,10 @@ export default function App() {
           {view === 'settings' && (
             <motion.div
               key="view-settings"
-              initial={{ opacity: 0, y: 18, scale: 0.99 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: 12, scale: 0.99 }}
-              transition={{ duration: 0.34, ease: [0.22, 1, 0.36, 1] }}
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: 6 }}
+              transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
               className="w-full will-change-transform"
             >
               <SettingsPage
@@ -1836,15 +1848,16 @@ export default function App() {
           {view === 'edit' && (
             <motion.div
               key="view-edit"
-              initial={{ opacity: 0, y: 18, scale: 0.99 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: 12, scale: 0.99 }}
-              transition={{ duration: 0.34, ease: [0.22, 1, 0.36, 1] }}
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: 6 }}
+              transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
               className="w-full will-change-transform"
             >
               <EditPage
                 timerMode={timerMode}
                 phase={phase}
+                theme={theme}
                 settings={settings}
                 onSwitchMode={handleSwitchMode}
                 onSelectCountdownPhase={handleSelectCountdownPhase}
@@ -1884,237 +1897,21 @@ export default function App() {
           {view === 'dashboard' && (
             <motion.div
               key="view-dashboard"
-              initial={{ opacity: 0, scale: 0.985 }}
+              initial={{ opacity: 0, scale: 0.99 }}
               animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.985 }}
-              transition={{ duration: 0.34, ease: [0.22, 1, 0.36, 1] }}
-              className={`relative h-dvh w-full overflow-hidden bg-white dark:bg-black text-black dark:text-white transition-colors duration-300 will-change-transform ${
-                isOledCurtainActive ? '' : 'atelier-grid-bg'
-              }`}
+              exit={{ opacity: 0, scale: 0.994 }}
+              transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+              onClick={() => {
+                if (dashboardDrawer) setDashboardDrawer(null);
+              }}
+              className="relative h-dvh w-full overflow-hidden bg-white dark:bg-black text-black dark:text-white transition-colors duration-300 will-change-transform flex flex-col items-center justify-between px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))]"
             >
-            {/* Top-Left Corner: Settings, Analytics & Quick Polarity Switch */}
-            <div
-              className={`fixed top-[max(1rem,env(safe-area-inset-top))] left-4 sm:top-6 sm:left-6 z-30 flex items-center gap-2 transition-opacity duration-500 ${chromeOpacityClass}`}
-            >
-              <motion.button
-                type="button"
-                whileHover={{ scale: 1.07 }}
-                whileTap={{ scale: 0.93 }}
-                transition={{ duration: 0.14 }}
-                onClick={() => setView('settings')}
-                aria-label="Open settings"
-                title="Settings"
-                className="w-10 h-10 inline-flex items-center justify-center rounded-xl border-2 border-black dark:border-white bg-black text-white dark:bg-white dark:text-black hover:bg-white hover:text-black dark:hover:bg-black dark:hover:text-white transition-colors cursor-pointer shadow-[0_6px_18px_rgba(0,0,0,0.12)] dark:shadow-[0_6px_18px_rgba(255,255,255,0.08)]"
-              >
-                <Settings className="w-4 h-4" />
-              </motion.button>
-
-              <motion.button
-                type="button"
-                whileHover={{ scale: 1.07 }}
-                whileTap={{ scale: 0.93 }}
-                transition={{ duration: 0.14 }}
-                onClick={() => setView('analytics')}
-                aria-label="Open analytics"
-                title="Analytics"
-                className="w-10 h-10 inline-flex items-center justify-center rounded-xl border-2 border-black dark:border-white bg-black text-white dark:bg-white dark:text-black hover:bg-white hover:text-black dark:hover:bg-black dark:hover:text-white transition-colors cursor-pointer shadow-[0_6px_18px_rgba(0,0,0,0.12)] dark:shadow-[0_6px_18px_rgba(255,255,255,0.08)]"
-              >
-                <BarChart3 className="w-4 h-4" />
-              </motion.button>
-
-              <motion.button
-                type="button"
-                whileHover={{ scale: 1.07 }}
-                whileTap={{ scale: 0.93 }}
-                transition={{ duration: 0.14 }}
-                onClick={() =>
-                  handleChangeTheme(
-                    theme === 'light' ? 'eink' : theme === 'eink' ? 'dark' : 'light',
-                  )
-                }
-                aria-label="Cycle contrast theme (Light, E-Ink Paper, True Black)"
-                title={`Theme: ${theme === 'light' ? 'Pure Light' : theme === 'eink' ? 'E-Ink Paper' : 'True Black'} (tap to switch)`}
-                className="w-10 h-10 inline-flex items-center justify-center rounded-xl border-2 border-black dark:border-white bg-white text-black dark:bg-black dark:text-white hover:bg-black hover:text-white dark:hover:bg-white dark:hover:text-black transition-colors cursor-pointer shadow-[0_6px_18px_rgba(0,0,0,0.12)] dark:shadow-[0_6px_18px_rgba(255,255,255,0.08)]"
-              >
-                {theme === 'light' ? (
-                  <BookOpen className="w-4 h-4" />
-                ) : theme === 'eink' ? (
-                  <Moon className="w-4 h-4" />
-                ) : (
-                  <Sun className="w-4 h-4" />
-                )}
-              </motion.button>
-            </div>
-
-            {/* Top-Right: Priority Quick Add + Daily Goal Arc + Fresh Daily Studied Readout */}
-            <button
-              type="button"
-              onClick={openQuickAddModal}
-              className={`fixed top-[max(1rem,env(safe-area-inset-top))] right-4 sm:top-6 sm:right-6 z-30 flex items-center gap-2.5 text-right transition-opacity duration-500 cursor-pointer group ${chromeOpacityClass}`}
-              title={`Tap to add studied time · ${dailyGoalProgressPct}% of ${formatHoursMinutes(settings.dailyGoalMinutes)} daily goal`}
-              aria-label="Open quick add studied time"
-            >
-              <div>
-                <div className="text-xs sm:text-sm font-bold font-mono-tabular tracking-tight text-black dark:text-white flex items-center justify-end gap-1">
-                  <span>Today · {formatHoursMinutes(todayLiveMinutes)}</span>
-                  <Plus className="w-3.5 h-3.5 opacity-60 group-hover:opacity-100 transition-opacity" />
-                </div>
-                <div className="text-[11px] font-bold font-mono-tabular text-black/75 dark:text-white/80">
-                  {dailyGoalProgressPct}% of {formatHoursMinutes(settings.dailyGoalMinutes)} · {xpState.totalXp} XP
-                </div>
-                <div className="mt-1 w-24 h-[2.5px] bg-black/15 dark:bg-white/25 ml-auto overflow-hidden rounded-full">
-                  <motion.div
-                    className="h-full bg-black dark:bg-white"
-                    initial={false}
-                    animate={{ width: `${xpProgressPct}%` }}
-                    transition={{ duration: 0.35, ease: [0.16, 1, 0.3, 1] }}
-                  />
-                </div>
-              </div>
-
-              <svg
-                width="32"
-                height="32"
-                viewBox="0 0 36 36"
-                className="shrink-0"
-                aria-hidden="true"
-              >
-                <circle
-                  cx="18"
-                  cy="18"
-                  r="14"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeOpacity="0.18"
-                  strokeWidth="3"
-                />
-                <circle
-                  cx="18"
-                  cy="18"
-                  r="14"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="3"
-                  strokeLinecap="round"
-                  strokeDasharray={2 * Math.PI * 14}
-                  strokeDashoffset={2 * Math.PI * 14 * (1 - dailyGoalProgressPct / 100)}
-                  transform="rotate(-90 18 18)"
-                  style={{ transition: 'stroke-dashoffset 450ms cubic-bezier(0.16, 1, 0.3, 1)' }}
-                />
-                <text
-                  x="18"
-                  y="18.5"
-                  textAnchor="middle"
-                  dominantBaseline="central"
-                  fill="currentColor"
-                  fontSize="8.5"
-                  fontWeight="800"
-                  fontFamily="var(--font-mono)"
-                >
-                  {dailyGoalProgressPct}
-                </text>
-              </svg>
-            </button>
-
-            {/* Zero-scroll Centered Dashboard Viewport */}
-            <main className="relative z-10 h-full w-full flex flex-col items-center justify-between px-4 sm:px-6 pt-[max(4rem,calc(env(safe-area-inset-top)+3.25rem))] pb-[max(1.1rem,env(safe-area-inset-bottom))] sm:pt-7 sm:pb-6">
-              {/* Top Mode Control + Edit + Subject Tag Selector */}
-              <div
-                className={`flex flex-col items-center gap-2 shrink-0 transition-opacity duration-500 ${chromeOpacityClass}`}
-              >
-                <div className="flex flex-wrap items-center justify-center gap-2.5">
-                  <div
-                    className="inline-flex p-1 rounded-xl border-2 border-black dark:border-white bg-white dark:bg-black shadow-[0_8px_24px_rgba(0,0,0,0.08)] dark:shadow-[0_8px_24px_rgba(255,255,255,0.06)]"
-                    role="group"
-                    aria-label="Timer counting mode"
-                  >
-                    {(
-                      [
-                        { id: 'countdown' as TimerMode, label: 'Countdown' },
-                        { id: 'countup' as TimerMode, label: 'Count Up' },
-                      ] as const
-                    ).map((opt) => {
-                      const active = timerMode === opt.id;
-                      return (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          onClick={() => handleSwitchMode(opt.id)}
-                          className={`relative px-4 py-1.5 text-xs font-bold tracking-wide rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                            active
-                              ? 'text-white dark:text-black'
-                              : 'text-black dark:text-white hover:opacity-70'
-                          }`}
-                        >
-                          {active && (
-                            <motion.span
-                              layoutId="timer-mode-pill"
-                              transition={{ type: 'spring', stiffness: 460, damping: 34 }}
-                              className="absolute inset-0 rounded-lg bg-black dark:bg-white"
-                            />
-                          )}
-                          <span className="relative z-10">{opt.label}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  <motion.button
-                    type="button"
-                    whileHover={{ scale: 1.04 }}
-                    whileTap={{ scale: 0.94 }}
-                    transition={{ duration: 0.14 }}
-                    onClick={() => setView('edit')}
-                    aria-label={
-                      timerMode === 'countdown'
-                        ? 'Edit countdown session times'
-                        : 'Set count up goal'
-                    }
-                    className="h-9 px-3.5 inline-flex items-center justify-center gap-1.5 rounded-xl border-2 border-black dark:border-white bg-black text-white dark:bg-white dark:text-black hover:bg-white hover:text-black dark:hover:bg-black dark:hover:text-white text-xs font-bold tracking-wide transition-colors cursor-pointer whitespace-nowrap shrink-0 shadow-[0_8px_24px_rgba(0,0,0,0.08)] dark:shadow-[0_8px_24px_rgba(255,255,255,0.06)]"
-                  >
-                    <Pencil className="w-3.5 h-3.5" />
-                    <span>Edit</span>
-                  </motion.button>
-                </div>
-
-                {/* Single-line Focus Intention Anchor (unboxed, clean, hides in OLED Curtain) */}
-                <div className="w-full max-w-[270px] sm:max-w-[320px] flex items-center justify-center gap-1.5">
-                  <input
-                    type="text"
-                    maxLength={48}
-                    value={sessionAnchor}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      setSessionAnchor(val);
-                      saveSessionAnchor(val);
-                    }}
-                    placeholder={
-                      resumeCue ? `Resume: ${resumeCue}` : 'Set session anchor...'
-                    }
-                    aria-label="Single-line session anchor"
-                    className="w-full bg-transparent text-center text-[11px] sm:text-xs font-semibold text-black/80 dark:text-white/85 placeholder:text-black/40 dark:placeholder:text-white/45 border-b border-transparent focus:border-black/35 dark:focus:border-white/40 focus:outline-none py-0.5 transition-colors"
-                  />
-                  {resumeCue && !sessionAnchor && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSessionAnchor(resumeCue);
-                        saveSessionAnchor(resumeCue);
-                      }}
-                      title="Use saved resume cue"
-                      className="text-[10px] font-bold uppercase tracking-wider opacity-60 hover:opacity-100 cursor-pointer shrink-0"
-                    >
-                      Use
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              {/* Center Clock Stage (Bigger, Minimal, Rotating, Swipeable, Crown-Wind) */}
-              <div className="flex items-center justify-center min-h-0 py-1">
+              {/* Pure Full-Canvas Centered Stacked Clock Stage (Locked Height — Drawers Float Over Top) */}
+              <main className="relative z-10 flex-1 w-full flex items-center justify-center min-h-0">
                 <ClockDisplay
                   format={clockFormat}
-                  onChangeFormat={handleChangeClockFormat}
+                  flipSkin={settings.flipSkin}
+                  clockFont={settings.clockFont}
                   mode={timerMode}
                   phase={phase}
                   theme={theme}
@@ -2150,23 +1947,42 @@ export default function App() {
                   isOledDimmed={isOledCurtainActive}
                   onMilestoneQuarter={handleMilestoneQuarter}
                 />
-              </div>
+              </main>
 
-              {/* Bottom Symmetric High-Contrast Control Bar */}
+              {/* Smooth GPU Opacity Backdrop Scrim When Drawer Is Open (No Expensive Fullscreen Blur) */}
+              <AnimatePresence>
+                {dashboardDrawer && !pendingPresenceCheck && !recoveryPromptReason && (
+                  <motion.div
+                    key="drawer-scrim"
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    exit={{ opacity: 0 }}
+                    transition={{ duration: 0.16, ease: 'easeOut' }}
+                    aria-hidden="true"
+                    className={`fixed inset-0 z-20 ${
+                      isEink ? 'bg-[#171614]/18' : 'bg-black/26 dark:bg-black/58'
+                    }`}
+                  />
+                )}
+              </AnimatePresence>
+
+              {/* 5-Icon Capsule Dock with Absolutely Positioned Floating Drawers Above (Zero Clock Shift) */}
               <div
-                className={`w-full max-w-xl flex flex-col items-center gap-2 shrink-0 transition-opacity duration-500 ${
-                  pendingPresenceCheck ? 'opacity-100' : chromeOpacityClass
+                onClick={(e) => e.stopPropagation()}
+                className={`relative z-30 w-full flex flex-col items-center shrink-0 transition-opacity duration-300 ${
+                  pendingPresenceCheck || dashboardDrawer ? 'opacity-100' : chromeOpacityClass
                 }`}
               >
-                <AnimatePresence mode="wait">
-                  {pendingPresenceCheck ? (
+                <div className="pointer-events-none absolute bottom-full left-0 right-0 mb-3 flex justify-center">
+                  <AnimatePresence mode="wait">
+                  {pendingPresenceCheck && (
                     <motion.div
                       key={`presence-check-${pendingPresenceCheck.checkpoint}`}
-                      initial={{ opacity: 0, y: 10, scale: 0.96 }}
+                      initial={{ opacity: 0, y: 12, scale: 0.96 }}
                       animate={{ opacity: 1, y: 0, scale: 1 }}
-                      exit={{ opacity: 0, y: -8, scale: 0.96 }}
-                      transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-                      className="w-full max-w-md rounded-2xl border-2 border-black dark:border-white bg-white dark:bg-black px-4 py-3 shadow-[0_18px_48px_rgba(0,0,0,0.16)] dark:shadow-[0_18px_48px_rgba(255,255,255,0.14)]"
+                      exit={{ opacity: 0, y: 8, scale: 0.97 }}
+                      transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                      className={`pointer-events-auto w-full max-w-[368px] rounded-[26px] px-4 py-3 origin-bottom will-change-transform ${drawerSurfaceClass}`}
                     >
                       <div className="flex flex-wrap items-center justify-between gap-3">
                         <div className="min-w-0">
@@ -2178,38 +1994,30 @@ export default function App() {
                                   MIN_PRESENCE_INTERVAL_MINUTES,
                                   settings.presenceIntervalMinutes,
                                 )}
-                              m Presence Check-In
+                              m Check-In
                             </span>
                           </div>
-                          <div className="text-[11px] font-mono-tabular text-black/75 dark:text-white/80 mt-0.5">
+                          <div className="text-[11px] font-mono-tabular opacity-75 mt-0.5">
                             {pendingPresenceCheck.pausedForAfk
-                              ? 'Timer auto-paused · Tap to confirm & resume'
+                              ? 'Paused · Tap to confirm & resume'
                               : pendingPresenceCheck.deferredCompletion
-                                ? `Session ready · Confirm within ${pendingPresenceCheck.secondsLeft}s`
-                                : `Tap within ${pendingPresenceCheck.secondsLeft}s to stay active`}
+                                ? `Ready · Confirm within ${pendingPresenceCheck.secondsLeft}s`
+                                : `Tap within ${pendingPresenceCheck.secondsLeft}s`}
                           </div>
                         </div>
 
-                        <motion.button
+                        <button
                           type="button"
-                          whileHover={{ scale: 1.04 }}
-                          whileTap={{ scale: 0.94 }}
                           onClick={handleConfirmPresence}
-                          className="h-10 px-4 inline-flex items-center justify-center gap-1.5 rounded-xl border-2 border-black dark:border-white bg-black text-white dark:bg-white dark:text-black hover:bg-white hover:text-black dark:hover:bg-black dark:hover:text-white text-xs font-extrabold tracking-wide transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                          className="h-10 px-4 inline-flex items-center justify-center gap-1.5 rounded-xl bg-black text-white dark:bg-white dark:text-black text-xs font-extrabold tracking-wide cursor-pointer whitespace-nowrap shrink-0"
                         >
                           <Check className="w-4 h-4" />
-                          <span>
-                            {pendingPresenceCheck.deferredCompletion
-                              ? "I'm Present · Complete"
-                              : pendingPresenceCheck.pausedForAfk
-                                ? "I'm Present · Resume"
-                                : "I'm Present"}
-                          </span>
-                        </motion.button>
+                          <span>I&apos;m Present</span>
+                        </button>
                       </div>
 
                       {!pendingPresenceCheck.pausedForAfk && (
-                        <div className="mt-2.5 h-1.5 w-full rounded-full border border-black dark:border-white overflow-hidden">
+                        <div className="mt-2.5 h-1.5 w-full rounded-full bg-black/15 dark:bg-white/15 overflow-hidden">
                           <div
                             className="h-full bg-black dark:bg-white transition-[width] duration-1000 linear"
                             style={{
@@ -2227,167 +2035,442 @@ export default function App() {
                         </div>
                       )}
                     </motion.div>
-                  ) : recoveryPromptReason ? (
+                  )}
+
+                  {!pendingPresenceCheck && recoveryPromptReason && (
                     <motion.div
                       key="recovery-guard"
-                      initial={{ opacity: 0, y: 8 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      exit={{ opacity: 0, y: -6 }}
-                      transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-                      className="flex flex-wrap items-center justify-center gap-2.5 px-4 py-2 rounded-xl border-2 border-black dark:border-white bg-white dark:bg-black text-xs"
+                      initial={{ opacity: 0, y: 10, scale: 0.96 }}
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      exit={{ opacity: 0, y: 8, scale: 0.97 }}
+                      transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                      className={`pointer-events-auto w-full max-w-[368px] flex flex-wrap items-center justify-center gap-2.5 px-4 py-3 rounded-[26px] text-xs origin-bottom will-change-transform ${drawerSurfaceClass}`}
                     >
-                      <span className="font-semibold">
+                      <span className="font-semibold text-center">
                         {recoveryPromptReason === 'ultradian'
-                          ? '90m Ultradian cycle complete. Take a restorative break?'
-                          : '3+ deep blocks without recovery. Screen-away break?'}
+                          ? '90m Ultradian cycle complete. Take a 10m break?'
+                          : '3+ deep blocks complete. Take a 10m recovery break?'}
                       </span>
-                      <button
-                        type="button"
-                        onClick={handleStartRecoveryBreak}
-                        className="px-3 py-1.5 rounded-lg border-2 border-black dark:border-white bg-black text-white dark:bg-white dark:text-black font-bold hover:bg-white hover:text-black dark:hover:bg-black dark:hover:text-white transition-colors cursor-pointer"
-                      >
-                        10m Recovery
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setRecoveryPromptReason(null)}
-                        className="px-3 py-1.5 rounded-lg border-2 border-black dark:border-white bg-white text-black dark:bg-black dark:text-white font-semibold hover:bg-black hover:text-white dark:hover:bg-white dark:hover:text-black transition-colors cursor-pointer"
-                      >
-                        Continue
-                      </button>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={handleStartRecoveryBreak}
+                          className="px-3.5 py-1.5 rounded-xl bg-black text-white dark:bg-white dark:text-black font-bold cursor-pointer"
+                        >
+                          10m Break
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setRecoveryPromptReason(null)}
+                          className="px-3.5 py-1.5 rounded-xl bg-black/10 dark:bg-white/10 font-semibold cursor-pointer"
+                        >
+                          Continue
+                        </button>
+                      </div>
                     </motion.div>
-                  ) : (
+                  )}
+
+                  {!pendingPresenceCheck && !recoveryPromptReason && dashboardDrawer === 'timer' && (
                     <motion.div
-                      key="action-icons"
-                      initial={{ opacity: 0, y: 6 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      exit={{ opacity: 0, y: -6 }}
-                      transition={{ duration: 0.16 }}
-                      className="w-full flex flex-wrap items-center justify-center gap-2"
+                      key="drawer-timer"
+                      initial={{ opacity: 0, y: 12, scale: 0.96 }}
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      exit={{ opacity: 0, y: 8, scale: 0.97 }}
+                      transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                      className={`pointer-events-auto w-full max-w-[368px] rounded-[26px] p-4 space-y-3.5 origin-bottom will-change-transform ${drawerSurfaceClass}`}
                     >
-                      <motion.button
-                        type="button"
-                        whileHover={{ scale: 1.05 }}
-                        whileTap={{ scale: 0.94 }}
-                        transition={{ duration: 0.14 }}
-                        onPointerDown={handleResetPointerDown}
-                        onPointerUp={cancelHoldReset}
-                        onPointerLeave={cancelHoldReset}
-                        onPointerCancel={cancelHoldReset}
-                        aria-label={requiresHoldReset ? 'Hold 3 seconds to reset timer' : 'Reset timer'}
-                        title={requiresHoldReset ? 'Hold 3s to abandon active focus' : 'Reset'}
-                        className="relative overflow-hidden h-9 px-3.5 inline-flex items-center justify-center gap-1.5 rounded-xl border-2 border-black dark:border-white bg-white text-black dark:bg-black dark:text-white hover:bg-black hover:text-white dark:hover:bg-white dark:hover:text-black text-xs font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 select-none"
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <div className="font-bold font-mono-tabular">
+                          Today · {formatHoursMinutes(todayLiveMinutes)}{' '}
+                          <span className="opacity-60">
+                            ({dailyGoalProgressPct}% of {formatHoursMinutes(settings.dailyGoalMinutes)})
+                          </span>
+                        </div>
+                        <div className="font-mono-tabular font-bold opacity-75">
+                          {xpState.totalXp} XP
+                        </div>
+                      </div>
+
+                      <div className="h-1 w-full rounded-full bg-black/10 dark:bg-white/10 overflow-hidden">
+                        <div
+                          className="h-full bg-black dark:bg-white transition-all duration-300"
+                          style={{ width: `${xpProgressPct}%` }}
+                        />
+                      </div>
+
+                      {/* Countdown | Count Up Segmented Switch */}
+                      <div
+                        className="grid grid-cols-2 p-1 rounded-2xl bg-black/8 dark:bg-white/8"
+                        role="group"
+                        aria-label="Timer counting mode"
                       >
-                        {holdResetProgress > 0 && (
-                          <span
-                            aria-hidden="true"
-                            className="absolute inset-y-0 left-0 bg-black/20 dark:bg-white/25 pointer-events-none"
-                            style={{ width: `${holdResetProgress * 100}%` }}
-                          />
-                        )}
-                        <RotateCcw className="w-3.5 h-3.5 relative z-10" />
-                        <span className="relative z-10">
-                          {holdResetProgress > 0
-                            ? `Hold ${Math.ceil((1 - holdResetProgress) * 3)}s`
-                            : holdResetHint
-                              ? 'Hold 3s'
-                              : 'Reset'}
-                        </span>
-                      </motion.button>
+                        {(
+                          [
+                            { id: 'countdown' as TimerMode, label: 'Countdown' },
+                            { id: 'countup' as TimerMode, label: 'Count Up' },
+                          ] as const
+                        ).map((opt) => {
+                          const active = timerMode === opt.id;
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() => handleSwitchMode(opt.id)}
+                              className={`relative h-9 text-xs font-bold rounded-xl transition-colors cursor-pointer ${
+                                active
+                                  ? 'bg-black text-white dark:bg-white dark:text-black'
+                                  : 'opacity-70 hover:opacity-100'
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          );
+                        })}
+                      </div>
 
-                      {/* Priority Quick Add Studied Time */}
-                      <motion.button
-                        type="button"
-                        whileHover={{ scale: 1.05 }}
-                        whileTap={{ scale: 0.94 }}
-                        transition={{ duration: 0.14 }}
-                        onClick={openQuickAddModal}
-                        aria-label="Add studied time"
-                        title="Log already studied time"
-                        className="h-9 px-3.5 inline-flex items-center justify-center gap-1.5 rounded-xl border-2 border-black dark:border-white bg-black text-white dark:bg-white dark:text-black hover:bg-white hover:text-black dark:hover:bg-black dark:hover:text-white text-xs font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 shadow-[0_6px_18px_rgba(0,0,0,0.12)] dark:shadow-[0_6px_18px_rgba(255,255,255,0.08)]"
-                      >
-                        <Plus className="w-3.5 h-3.5" />
-                        <span>Add Time</span>
-                      </motion.button>
-
-                      {phase !== 'focus' && (
-                        <motion.button
+                      {/* Primary Timer Actions: Start/Pause, Reset, Edit */}
+                      <div className="flex items-center gap-2">
+                        <button
                           type="button"
-                          whileHover={{ scale: 1.04 }}
-                          whileTap={{ scale: 0.94 }}
-                          transition={{ duration: 0.14 }}
-                          onClick={() => setShowBreathProtocol(true)}
-                          className="h-9 px-3.5 inline-flex items-center justify-center gap-1.5 rounded-xl border-2 border-black dark:border-white bg-black text-white dark:bg-white dark:text-black hover:bg-white hover:text-black dark:hover:bg-black dark:hover:text-white text-xs font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                          onClick={handleToggleRun}
+                          className="flex-1 h-10 px-3 rounded-xl bg-black text-white dark:bg-white dark:text-black text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
                         >
-                          <Wind className="w-3.5 h-3.5" />
-                          <span>Box Breath</span>
-                        </motion.button>
-                      )}
+                          {isRunning ? (
+                            <>
+                              <Pause className="w-3.5 h-3.5" />
+                              <span>Pause</span>
+                            </>
+                          ) : (
+                            <>
+                              <Play className="w-3.5 h-3.5" />
+                              <span>Start</span>
+                            </>
+                          )}
+                        </button>
 
-                      {phase === 'focus' && (isRunning || elapsedSeconds > 0) && (
-                        <motion.button
+                        <button
                           type="button"
-                          whileHover={{ scale: 1.04 }}
-                          whileTap={{ scale: 0.92 }}
-                          transition={{ duration: 0.14 }}
-                          onClick={handleLogDistraction}
-                          aria-label="Log distraction urge"
-                          title="Log distraction urge"
-                          className="h-9 px-3.5 inline-flex items-center justify-center gap-1.5 rounded-xl border-2 border-black dark:border-white bg-black text-white dark:bg-white dark:text-black text-xs font-bold font-mono-tabular hover:bg-white hover:text-black dark:hover:bg-black dark:hover:text-white transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                          onPointerDown={handleResetPointerDown}
+                          onPointerUp={cancelHoldReset}
+                          onPointerLeave={cancelHoldReset}
+                          onPointerCancel={cancelHoldReset}
+                          className="relative overflow-hidden h-10 px-3.5 rounded-xl bg-black/10 dark:bg-white/10 text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer select-none"
                         >
-                          <span>Urges: {distractions}</span>
-                        </motion.button>
-                      )}
+                          {holdResetProgress > 0 && (
+                            <span
+                              aria-hidden="true"
+                              className="absolute inset-y-0 left-0 bg-black/20 dark:bg-white/25 pointer-events-none"
+                              style={{ width: `${holdResetProgress * 100}%` }}
+                            />
+                          )}
+                          <RotateCcw className="w-3.5 h-3.5 relative z-10" />
+                          <span className="relative z-10">
+                            {holdResetProgress > 0
+                              ? `Hold ${Math.ceil((1 - holdResetProgress) * 3)}s`
+                              : holdResetHint
+                                ? 'Hold 3s'
+                                : 'Reset'}
+                          </span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDashboardDrawer(null);
+                            setView('edit');
+                          }}
+                          className="h-10 px-3.5 rounded-xl bg-black/10 dark:bg-white/10 text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                          <span>Edit</span>
+                        </button>
+                      </div>
 
                       {timerMode === 'countup' && phase === 'focus' && elapsedSeconds >= 5 && (
-                        <>
+                        <div className="flex items-center gap-2">
                           {earnedBreakMinutes >= 1 && (
-                            <motion.button
+                            <button
                               type="button"
-                              whileHover={{ scale: 1.04 }}
-                              whileTap={{ scale: 0.94 }}
-                              transition={{ duration: 0.14 }}
-                              onClick={() => handleFinishCountUp(true)}
-                              aria-label="Start earned Flowtime break"
-                              title={`Take ${earnedBreakMinutes}m Earned Break`}
-                              className="h-9 px-3.5 inline-flex items-center justify-center gap-1.5 rounded-xl border-2 border-black dark:border-white bg-black text-white dark:bg-white dark:text-black text-xs font-bold hover:bg-white hover:text-black dark:hover:bg-black dark:hover:text-white transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                              onClick={() => {
+                                setDashboardDrawer(null);
+                                handleFinishCountUp(true);
+                              }}
+                              className="flex-1 h-9 px-3 rounded-xl bg-black/10 dark:bg-white/10 text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
                             >
                               <Coffee className="w-3.5 h-3.5" />
                               <span>{earnedBreakMinutes}m Break</span>
-                            </motion.button>
+                            </button>
                           )}
-                          <motion.button
+                          <button
                             type="button"
-                            whileHover={{ scale: 1.05 }}
-                            whileTap={{ scale: 0.92 }}
-                            transition={{ duration: 0.14 }}
-                            onClick={() => handleFinishCountUp(false)}
-                            aria-label="Finish and log focus session"
-                            title="Finish & Log Session"
-                            className="h-9 px-3.5 inline-flex items-center justify-center gap-1.5 rounded-xl border-2 border-black dark:border-white bg-black text-white dark:bg-white dark:text-black text-xs font-bold hover:bg-white hover:text-black dark:hover:bg-black dark:hover:text-white transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                            onClick={() => {
+                              setDashboardDrawer(null);
+                              handleFinishCountUp(false);
+                            }}
+                            className="flex-1 h-9 px-3 rounded-xl bg-black text-white dark:bg-white dark:text-black text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
                           >
                             <Check className="w-3.5 h-3.5" />
-                            <span>Finish</span>
-                          </motion.button>
-                        </>
+                            <span>Finish &amp; Log</span>
+                          </button>
+                        </div>
                       )}
+
+                      <div className="flex items-center gap-2 pt-1 border-t border-black/10 dark:border-white/10">
+                        <input
+                          type="text"
+                          maxLength={48}
+                          value={sessionAnchor}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setSessionAnchor(val);
+                            saveSessionAnchor(val);
+                          }}
+                          placeholder={
+                            resumeCue ? `Resume: ${resumeCue}` : 'Optional session anchor...'
+                          }
+                          aria-label="Session anchor"
+                          className="flex-1 min-w-0 bg-transparent text-xs font-semibold placeholder:opacity-45 focus:outline-none py-1"
+                        />
+                        {resumeCue && !sessionAnchor && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSessionAnchor(resumeCue);
+                              saveSessionAnchor(resumeCue);
+                            }}
+                            className="text-[11px] font-bold opacity-70 hover:opacity-100 cursor-pointer shrink-0"
+                          >
+                            Use
+                          </button>
+                        )}
+                      </div>
                     </motion.div>
                   )}
-                </AnimatePresence>
 
-                <div className="text-xs font-semibold tracking-wide text-black/75 dark:text-white/80 select-none text-center">
-                  {pendingPresenceCheck
-                    ? 'Presence verification active · Tap button above to confirm'
-                    : isRunning
-                      ? settings.presenceCheckEnabled && phase === 'focus' && !isIgnition
-                        ? `Click clock to pause · Check-in every ${settings.presenceIntervalMinutes}m`
-                        : 'Click clock to pause'
-                      : 'Click clock to start · Swipe dial for modes'}
+                  {!pendingPresenceCheck && !recoveryPromptReason && dashboardDrawer === 'skin' && (
+                    <motion.div
+                      key="drawer-skin"
+                      initial={{ opacity: 0, y: 12, scale: 0.96 }}
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      exit={{ opacity: 0, y: 8, scale: 0.97 }}
+                      transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                      className={`pointer-events-auto w-full max-w-[380px] rounded-[26px] p-4 space-y-3 origin-bottom will-change-transform ${drawerSurfaceClass}`}
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-extrabold">Themes, Fonts &amp; Colors</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDashboardDrawer(null);
+                            setView('settings');
+                          }}
+                          className="text-[11px] font-bold opacity-75 hover:opacity-100 underline cursor-pointer"
+                        >
+                          All Clock Styles
+                        </button>
+                      </div>
+
+                      {/* Theme Polarity */}
+                      <div className="grid grid-cols-3 gap-1.5">
+                        {(
+                          [
+                            { id: 'light' as ThemeMode, label: 'Light' },
+                            { id: 'eink' as ThemeMode, label: 'E-Ink' },
+                            { id: 'dark' as ThemeMode, label: 'Black' },
+                          ] as const
+                        ).map((t) => (
+                          <button
+                            key={t.id}
+                            type="button"
+                            onClick={() => handleChangeTheme(t.id)}
+                            className={`h-8 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
+                              theme === t.id
+                                ? 'bg-black text-white dark:bg-white dark:text-black'
+                                : 'bg-black/8 dark:bg-white/8 opacity-75 hover:opacity-100'
+                            }`}
+                          >
+                            {t.label}
+                          </button>
+                        ))}
+                      </div>
+
+                      {/* Clock Font Picker Strip */}
+                      <div className="space-y-1.5">
+                        <div className="text-[10px] font-bold uppercase tracking-wider opacity-60">
+                          Clock Font
+                        </div>
+                        <div className="grid grid-cols-3 gap-1.5">
+                          {CLOCK_FONTS.map((f) => {
+                            const active = settings.clockFont === f.id;
+                            return (
+                              <button
+                                key={f.id}
+                                type="button"
+                                onClick={() =>
+                                  handleUpdateSettings({
+                                    ...settings,
+                                    clockFont: f.id as ClockFontStyle,
+                                  })
+                                }
+                                className={`flex items-center justify-between gap-1.5 px-2.5 py-1.5 rounded-xl text-[11px] font-bold transition-colors cursor-pointer ${
+                                  active
+                                    ? 'bg-black text-white dark:bg-white dark:text-black'
+                                    : 'bg-black/8 dark:bg-white/8 hover:bg-black/14 dark:hover:bg-white/14'
+                                }`}
+                              >
+                                <span className="truncate">{f.label.split(' ')[0]}</span>
+                                <span
+                                  className={`text-xs leading-none shrink-0 ${f.weightClass}`}
+                                  style={{ fontFamily: f.family }}
+                                >
+                                  08
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      {/* 12 Design Color Skins */}
+                      <div className="space-y-1.5">
+                        <div className="text-[10px] font-bold uppercase tracking-wider opacity-60">
+                          Design Colors ({FLIP_SKINS.length})
+                        </div>
+                        <div className="grid grid-cols-2 gap-1.5 max-h-[168px] overflow-y-auto no-scrollbar pr-0.5">
+                          {FLIP_SKINS.map((s) => {
+                            const active = settings.flipSkin === s.id;
+                            const sw = getFlipSkinPalette(s.id, theme);
+                            return (
+                              <button
+                                key={s.id}
+                                type="button"
+                                onClick={() => {
+                                  handleUpdateSettings({
+                                    ...settings,
+                                    flipSkin: s.id as FlipSkin,
+                                  });
+                                  if (clockFormat !== 'flipcard') {
+                                    handleChangeClockFormat('flipcard');
+                                  }
+                                }}
+                                className={`flex items-center gap-2 px-2.5 py-2 rounded-xl text-xs font-bold text-left transition-colors cursor-pointer ${
+                                  active
+                                    ? 'bg-black text-white dark:bg-white dark:text-black'
+                                    : 'bg-black/8 dark:bg-white/8 hover:bg-black/15 dark:hover:bg-white/15'
+                                }`}
+                              >
+                                <span
+                                  aria-hidden="true"
+                                  className={`relative w-6 h-6 rounded-md border overflow-hidden flex items-center justify-center shrink-0 ${sw.border} ${sw.topBg}`}
+                                >
+                                  <span
+                                    className={`font-mono-tabular text-[10px] font-black leading-none ${sw.digitText}`}
+                                  >
+                                    08
+                                  </span>
+                                  <span className={`absolute inset-x-0 top-1/2 h-[1px] ${sw.hinge}`} />
+                                  <span
+                                    className={`absolute bottom-0.5 right-0.5 w-1.5 h-1.5 rounded-full ${sw.swatchAccent}`}
+                                  />
+                                </span>
+                                <span className="truncate">{s.label}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </motion.div>
+                  )}
+                  </AnimatePresence>
                 </div>
+
+                {/* Exact 5-Icon Pill Capsule Dock Matching Screenshot Placement */}
+                <nav
+                  aria-label="Dashboard controls"
+                  className={`inline-flex items-center justify-center gap-2 sm:gap-2.5 p-2 rounded-[28px] transition-colors duration-300 ${dockSurfaceClass}`}
+                >
+                  {/* 1. Sliders -> Settings (Clock Styles, Skins, Intervals) */}
+                  <motion.button
+                    type="button"
+                    whileTap={{ scale: 0.92 }}
+                    onClick={() => {
+                      setDashboardDrawer(null);
+                      setView('settings');
+                    }}
+                    aria-label="Open settings"
+                    title="Settings"
+                    className={`w-12 h-12 sm:w-[52px] sm:h-[52px] rounded-[18px] inline-flex items-center justify-center transition-all cursor-pointer shrink-0 ${dockTileIdleClass}`}
+                  >
+                    <SlidersHorizontal className="w-[21px] h-[21px]" />
+                  </motion.button>
+
+                  {/* 2. 4-Square Grid -> Analytics & Focus Logs */}
+                  <motion.button
+                    type="button"
+                    whileTap={{ scale: 0.92 }}
+                    onClick={() => {
+                      setDashboardDrawer(null);
+                      setView('analytics');
+                    }}
+                    aria-label="Open analytics"
+                    title="Analytics"
+                    className={`w-12 h-12 sm:w-[52px] sm:h-[52px] rounded-[18px] inline-flex items-center justify-center transition-all cursor-pointer shrink-0 ${dockTileIdleClass}`}
+                  >
+                    <LayoutGrid className="w-[21px] h-[21px]" />
+                  </motion.button>
+
+                  {/* 3. Alarm Clock -> Timer Mode (Countdown / Count Up), Reset & Edit */}
+                  <motion.button
+                    type="button"
+                    whileTap={{ scale: 0.92 }}
+                    onClick={() =>
+                      setDashboardDrawer((d) => (d === 'timer' ? null : 'timer'))
+                    }
+                    aria-label="Timer controls and mode"
+                    aria-expanded={dashboardDrawer === 'timer'}
+                    title="Timer controls (Countdown / Count Up / Reset)"
+                    className={`w-12 h-12 sm:w-[52px] sm:h-[52px] rounded-[18px] inline-flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
+                      dashboardDrawer === 'timer' ? dockTileActiveClass : dockTileIdleClass
+                    }`}
+                  >
+                    <AlarmClock className="w-[21px] h-[21px]" />
+                  </motion.button>
+
+                  {/* 4. Globe-Clock -> Priority Quick Add Studied Time */}
+                  <motion.button
+                    type="button"
+                    whileTap={{ scale: 0.92 }}
+                    onClick={() => {
+                      setDashboardDrawer(null);
+                      openQuickAddModal();
+                    }}
+                    aria-label="Add studied time"
+                    title="Add studied time"
+                    className={`w-12 h-12 sm:w-[52px] sm:h-[52px] rounded-[18px] inline-flex items-center justify-center transition-all cursor-pointer shrink-0 ${dockTileIdleClass}`}
+                  >
+                    <GlobeClockIcon className="w-[22px] h-[22px]" />
+                  </motion.button>
+
+                  {/* 5. T-Shirt -> Skins & Theme Polarity */}
+                  <motion.button
+                    type="button"
+                    whileTap={{ scale: 0.92 }}
+                    onClick={() =>
+                      setDashboardDrawer((d) => (d === 'skin' ? null : 'skin'))
+                    }
+                    aria-label="Skins, fonts, and theme polarity"
+                    aria-expanded={dashboardDrawer === 'skin'}
+                    title="Themes, Fonts & Skins"
+                    className={`w-12 h-12 sm:w-[52px] sm:h-[52px] rounded-[18px] inline-flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
+                      dashboardDrawer === 'skin' ? dockTileActiveClass : dockTileIdleClass
+                    }`}
+                  >
+                    <Shirt className="w-[21px] h-[21px]" />
+                  </motion.button>
+                </nav>
               </div>
-            </main>
-          </motion.div>
-        )}
+            </motion.div>
+          )}
       </AnimatePresence>
 
       {/* Clean Finish XP Summary Card + Optional Next-Step Resume Bookmark */}
@@ -2502,17 +2585,21 @@ export default function App() {
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            transition={{ duration: 0.2 }}
+            transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
             onClick={() => setShowQuickAddTime(false)}
-            className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/45 dark:bg-black/70 backdrop-blur-sm p-3 sm:p-6"
+            className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/45 dark:bg-black/70 backdrop-blur-[2px] p-3 sm:p-6"
           >
             <motion.div
-              initial={{ opacity: 0, y: 28, scale: 0.97 }}
+              initial={{ opacity: 0, y: 24, scale: 0.965 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: 20, scale: 0.97 }}
-              transition={{ type: 'spring', stiffness: 360, damping: 32 }}
+              exit={{ opacity: 0, y: 18, scale: 0.97 }}
+              transition={{ duration: 0.26, ease: [0.22, 1, 0.36, 1] }}
               onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-md rounded-2xl border-2 border-black dark:border-white bg-white dark:bg-black text-black dark:text-white p-5 space-y-4 shadow-[0_24px_64px_rgba(0,0,0,0.3)]"
+              className={`w-full max-w-md rounded-2xl border-2 p-5 space-y-4 ${
+                theme === 'eink'
+                  ? 'border-[#171614] bg-[#f2efe6] text-[#171614] shadow-[0_18px_40px_rgba(23,22,20,0.16)]'
+                  : 'border-black dark:border-white bg-white dark:bg-black text-black dark:text-white shadow-[0_24px_64px_rgba(0,0,0,0.3)]'
+              }`}
               role="dialog"
               aria-modal="true"
               aria-label="Add studied time"
@@ -2665,69 +2752,6 @@ export default function App() {
         )}
       </AnimatePresence>
 
-      {/* Guided Break Recovery Protocol Modal (4-4-4-4 Box Breathing + 20-20-20 Eye Relief) */}
-      <AnimatePresence>
-        {showBreathProtocol && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.25 }}
-            className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-white/95 dark:bg-black/95 backdrop-blur-md text-black dark:text-white p-6"
-          >
-            {(() => {
-              const cycle = breathTickMs % 16000;
-              const stageIdx = Math.floor(cycle / 4000);
-              const stageProgress = (cycle % 4000) / 4000;
-              const stages = ['Inhale', 'Hold', 'Exhale', 'Hold'] as const;
-              const scale =
-                stageIdx === 0
-                  ? 0.65 + stageProgress * 0.45
-                  : stageIdx === 1
-                    ? 1.1
-                    : stageIdx === 2
-                      ? 1.1 - stageProgress * 0.45
-                      : 0.65;
-              const secLeft = Math.max(1, Math.ceil((4000 - (cycle % 4000)) / 1000));
-              return (
-                <div className="w-full max-w-sm flex flex-col items-center text-center gap-7">
-                  <div className="space-y-1">
-                    <div className="text-xs font-bold uppercase tracking-[0.24em] opacity-65">
-                      Active Recovery Protocol
-                    </div>
-                    <h2 className="text-xl font-extrabold tracking-tight">4-4-4-4 Box Breathing</h2>
-                  </div>
-
-                  <div className="relative w-52 h-52 flex items-center justify-center">
-                    <div
-                      className="w-44 h-44 rounded-3xl border-2 border-black dark:border-white flex flex-col items-center justify-center transition-transform duration-150"
-                      style={{ transform: `scale(${scale.toFixed(3)})` }}
-                    >
-                      <span className="text-xl font-extrabold tracking-tight">
-                        {stages[stageIdx]}
-                      </span>
-                      <span className="text-sm font-mono-tabular opacity-75 mt-1">{secLeft}s</span>
-                    </div>
-                  </div>
-
-                  <p className="text-xs text-black/70 dark:text-white/75 max-w-xs leading-relaxed">
-                    20-20-20 Eye Relief: Rest your gaze on an object 20 feet away while breathing smoothly.
-                  </p>
-
-                  <button
-                    type="button"
-                    onClick={() => setShowBreathProtocol(false)}
-                    className="px-5 py-2.5 rounded-xl border-2 border-black dark:border-white bg-black text-white dark:bg-white dark:text-black text-xs font-bold hover:bg-white hover:text-black dark:hover:bg-black dark:hover:text-white transition-colors cursor-pointer"
-                  >
-                    Return to Break Dial
-                  </button>
-                </div>
-              );
-            })()}
-          </motion.div>
-        )}
-      </AnimatePresence>
-
       {/* Non-intrusive Offline Indicator */}
       {!isOnline && (
         <div className="fixed bottom-3 left-4 z-40 rounded-lg border border-black/25 dark:border-white/30 bg-white/95 dark:bg-black/95 px-2.5 py-1 text-[11px] font-semibold font-mono-tabular">
@@ -2747,7 +2771,7 @@ export default function App() {
           </p>
         </div>
       </div>
-    </div>
+    </motion.div>
     </MotionConfig>
   );
 }

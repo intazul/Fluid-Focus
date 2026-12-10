@@ -1,7 +1,9 @@
 import {
+  ClockFontStyle,
   ClockFormat,
   DEFAULT_CUSTOM_PRESETS,
   DEFAULT_SETTINGS,
+  FlipSkin,
   MonolithRank,
   PhaseType,
   PomodoroSettings,
@@ -189,10 +191,38 @@ export function loadSettings(): PomodoroSettings {
         Array.isArray(parsed.customPresets) && parsed.customPresets.length > 0
           ? parsed.customPresets
           : DEFAULT_CUSTOM_PRESETS;
+      const validSkins: FlipSkin[] = [
+        'obsidian',
+        'monolith',
+        'braun',
+        'amber',
+        'phosphor',
+        'cobalt',
+        'crimson',
+        'matcha',
+        'terracotta',
+        'indigo',
+        'sakura',
+        'nordic',
+      ];
+      const validFonts: ClockFontStyle[] = [
+        'classic',
+        'rounded',
+        'geometric',
+        'condensed',
+        'editorial',
+        'mono',
+      ];
       const merged = {
         ...DEFAULT_SETTINGS,
         ...parsed,
         sweepMode: migratedSweep,
+        flipSkin: validSkins.includes(parsed.flipSkin as FlipSkin)
+          ? (parsed.flipSkin as FlipSkin)
+          : DEFAULT_SETTINGS.flipSkin,
+        clockFont: validFonts.includes(parsed.clockFont as ClockFontStyle)
+          ? (parsed.clockFont as ClockFontStyle)
+          : DEFAULT_SETTINGS.clockFont,
         customPresets,
       };
       return {
@@ -224,6 +254,7 @@ const VALID_CLOCK_FORMATS: ClockFormat[] = [
   'both',
   'analogue',
   'splitflap',
+  'flipcard',
   'chronograph',
   'eclipse',
   'orbital',
@@ -231,6 +262,12 @@ const VALID_CLOCK_FORMATS: ClockFormat[] = [
 
 export function loadClockFormat(): ClockFormat {
   try {
+    const migrated = localStorage.getItem('monolith_pomo_v3_flip_dashboard');
+    if (!migrated) {
+      localStorage.setItem('monolith_pomo_v3_flip_dashboard', '1');
+      localStorage.setItem(STORAGE_KEYS.CLOCK_FORMAT, 'flipcard');
+      return 'flipcard';
+    }
     const raw = localStorage.getItem(STORAGE_KEYS.CLOCK_FORMAT);
     if (raw && (VALID_CLOCK_FORMATS as string[]).includes(raw)) {
       return raw as ClockFormat;
@@ -238,7 +275,7 @@ export function loadClockFormat(): ClockFormat {
   } catch {
     // ignore
   }
-  return 'both';
+  return 'flipcard';
 }
 
 export function saveClockFormat(format: ClockFormat): void {
@@ -368,9 +405,37 @@ export function parseBackupJson(rawText: string): BackupImportResult | null {
       result.clockFormat = parsed.clockFormat as ClockFormat;
     }
     if (parsed.settings && typeof parsed.settings === 'object') {
+      const validSkins: FlipSkin[] = [
+        'obsidian',
+        'monolith',
+        'braun',
+        'amber',
+        'phosphor',
+        'cobalt',
+        'crimson',
+        'matcha',
+        'terracotta',
+        'indigo',
+        'sakura',
+        'nordic',
+      ];
+      const validFonts: ClockFontStyle[] = [
+        'classic',
+        'rounded',
+        'geometric',
+        'condensed',
+        'editorial',
+        'mono',
+      ];
       result.settings = {
         ...DEFAULT_SETTINGS,
         ...parsed.settings,
+        flipSkin: validSkins.includes(parsed.settings.flipSkin as FlipSkin)
+          ? (parsed.settings.flipSkin as FlipSkin)
+          : DEFAULT_SETTINGS.flipSkin,
+        clockFont: validFonts.includes(parsed.settings.clockFont as ClockFontStyle)
+          ? (parsed.settings.clockFont as ClockFontStyle)
+          : DEFAULT_SETTINGS.clockFont,
         presenceIntervalMinutes: clampPresenceMinutes(
           Number(parsed.settings.presenceIntervalMinutes ?? DEFAULT_SETTINGS.presenceIntervalMinutes),
         ),

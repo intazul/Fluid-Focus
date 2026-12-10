@@ -17,10 +17,12 @@ import {
   ADAPTIVE_LADDER_MINUTES,
   AmbientNoiseMode,
   AppView,
+  ClockFontStyle,
   ClockFormat,
   CustomPreset,
   DEFAULT_CUSTOM_PRESETS,
   DEFAULT_SETTINGS,
+  FlipSkin,
   MAX_PRESENCE_INTERVAL_MINUTES,
   MIN_PRESENCE_INTERVAL_MINUTES,
   PomodoroSettings,
@@ -33,6 +35,7 @@ import {
 } from '../types/pomodoro';
 import { playCompletionChime } from '../utils/sound';
 import { getMonolithRank } from '../utils/storage';
+import { CLOCK_FONTS, FLIP_SKINS, getFlipSkinPalette } from './FlipClockDisplay';
 
 interface SettingsPageProps {
   theme: ThemeMode;
@@ -378,15 +381,16 @@ export function SettingsPage({
 
                 <div>
                   <div className="text-xs font-semibold text-black/75 dark:text-white/75 mb-2">
-                    Watchmaker Dial Edition
+                    Clock Style
                   </div>
-                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                     {(
                       [
                         { id: 'digital', label: 'Digital' },
                         { id: 'both', label: 'Hybrid Wave' },
                         { id: 'analogue', label: 'Tourbillon' },
                         { id: 'orbital', label: 'Orbital' },
+                        { id: 'flipcard', label: 'Flip Clock' },
                         { id: 'splitflap', label: 'Split-Flap' },
                         { id: 'chronograph', label: 'Chronograph' },
                         { id: 'eclipse', label: 'Eclipse' },
@@ -403,6 +407,87 @@ export function SettingsPage({
                         {fmt.label}
                       </button>
                     ))}
+                  </div>
+                </div>
+
+                <div>
+                  <div className="text-xs font-semibold text-black/75 dark:text-white/75 mb-2">
+                    Clock Font Style
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                    {CLOCK_FONTS.map((f) => {
+                      const active = settings.clockFont === f.id;
+                      return (
+                        <button
+                          key={f.id}
+                          type="button"
+                          onClick={() => updateField('clockFont', f.id as ClockFontStyle)}
+                          className={`flex items-center justify-between gap-2 px-3 py-2 text-xs rounded-lg text-left ${bwOptionBtn(
+                            active,
+                          )}`}
+                        >
+                          <span className="truncate">{f.label}</span>
+                          <span
+                            className={`text-sm leading-none shrink-0 ${f.weightClass}`}
+                            style={{ fontFamily: f.family }}
+                          >
+                            08
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between gap-2 mb-2">
+                    <span className="text-xs font-semibold text-black/75 dark:text-white/75">
+                      Flip Clock Skin ({FLIP_SKINS.length} Colors)
+                    </span>
+                    {clockFormat !== 'flipcard' && (
+                      <button
+                        type="button"
+                        onClick={() => onChangeClockFormat('flipcard')}
+                        className="text-[11px] font-bold underline cursor-pointer"
+                      >
+                        Switch to Flip Clock
+                      </button>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                    {FLIP_SKINS.map((s) => {
+                      const active = settings.flipSkin === s.id;
+                      const sw = getFlipSkinPalette(s.id, theme);
+                      return (
+                        <button
+                          key={s.id}
+                          type="button"
+                          onClick={() => {
+                            updateField('flipSkin', s.id as FlipSkin);
+                            if (clockFormat !== 'flipcard') {
+                              onChangeClockFormat('flipcard');
+                            }
+                          }}
+                          className={`flex items-center gap-2.5 px-3 py-2 text-xs rounded-lg text-left ${bwOptionBtn(
+                            active,
+                          )}`}
+                        >
+                          <span
+                            aria-hidden="true"
+                            className={`relative w-6 h-6 rounded-md border overflow-hidden flex items-center justify-center shrink-0 ${sw.border} ${sw.topBg}`}
+                          >
+                            <span className={`font-mono-tabular text-[10px] font-black leading-none ${sw.digitText}`}>
+                              08
+                            </span>
+                            <span className={`absolute inset-x-0 top-1/2 h-[1px] ${sw.hinge}`} />
+                            <span
+                              className={`absolute bottom-0.5 right-0.5 w-1.5 h-1.5 rounded-full ${sw.swatchAccent}`}
+                            />
+                          </span>
+                          <span className="truncate">{s.label}</span>
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
 

@@ -1,15 +1,11 @@
 import {
   ArrowLeft,
-  Check,
   ChevronLeft,
   ChevronRight,
-  Copy,
   Download,
   Minus,
   Plus,
-  Printer,
   Share2,
-  Shield,
   Trash2,
   X,
 } from 'lucide-react';
@@ -18,12 +14,11 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AppView,
   PomodoroSettings,
-  STREAK_SHIELD_COST_XP,
   SessionRecord,
   ThemeMode,
   XpState,
 } from '../types/pomodoro';
-import { computePeakFocusHour, getMonolithRank, MONOLITH_RANKS } from '../utils/storage';
+import { computePeakFocusHour, getMonolithRank } from '../utils/storage';
 
 interface AnalyticsPageProps {
   sessions: SessionRecord[];
@@ -117,7 +112,6 @@ export function AnalyticsPage({
   theme,
   xpState,
   currentDayKey,
-  onActivateStreakShield,
   onAddStudiedSession,
   onDeleteSession,
   onNavigate,
@@ -127,10 +121,8 @@ export function AnalyticsPage({
   const [chartViewMode, setChartViewMode] = useState<ChartViewMode>('both');
   const [offset, setOffset] = useState(0);
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
-  const [hoveredPolarHour, setHoveredPolarHour] = useState<number | null>(null);
   const [ledgerFilter, setLedgerFilter] = useState<LedgerFilter>('all');
   const [showAllLedger, setShowAllLedger] = useState(false);
-  const [debriefCopied, setDebriefCopied] = useState(false);
   const [cardShareStatus, setCardShareStatus] = useState<string | null>(null);
   const [mosaicView, setMosaicView] = useState<'28d' | '365d'>('365d');
   const [inspectedMosaicDay, setInspectedMosaicDay] = useState<{
@@ -765,25 +757,6 @@ export function AnalyticsPage({
     };
   }, [currentDayKey, sessions]);
 
-  const handleCopyDebrief = async () => {
-    const summary = [
-      `Monolith Pomodoro — Daily Debrief (${new Date().toLocaleDateString()})`,
-      `Rank: ${monolithRank.name} (${xpState.totalXp} XP)`,
-      `Focused: ${formatDurationMinutes(todayDebrief.focusMin)} across ${todayDebrief.focusCount} blocks (${deepMetrics.goalProgressPct}% of ${formatDurationMinutes(settings.dailyGoalMinutes)} goal)`,
-      `Recovery Breaks: ${formatDurationMinutes(todayDebrief.breakMin)}`,
-      `Zero-Urge Purity: ${todayDebrief.purityPct}% (${todayDebrief.urgesToday} urges logged)`,
-      `Personal Peak Hour: ${globalPeakHour !== null ? `${String(globalPeakHour).padStart(2, '0')}:00` : 'Building baseline'}`,
-      `Streak: ${deepMetrics.currentStreak}d`,
-    ].join('\n');
-    try {
-      await navigator.clipboard.writeText(summary);
-      setDebriefCopied(true);
-      window.setTimeout(() => setDebriefCopied(false), 2000);
-    } catch {
-      // ignore
-    }
-  };
-
   const handleExportShareCard = async () => {
     try {
       const canvas = document.createElement('canvas');
@@ -794,12 +767,12 @@ export function AnalyticsPage({
 
       const dark = theme === 'dark';
       const eink = theme === 'eink';
-      const bg = dark ? '#000000' : eink ? '#f2efe8' : '#ffffff';
-      const fg = dark ? '#ffffff' : eink ? '#161614' : '#000000';
+      const bg = dark ? '#000000' : eink ? '#f2efe6' : '#ffffff';
+      const fg = dark ? '#ffffff' : eink ? '#171614' : '#000000';
       const muted = dark
         ? 'rgba(255,255,255,0.68)'
         : eink
-          ? 'rgba(22,22,20,0.68)'
+          ? 'rgba(23,22,20,0.68)'
           : 'rgba(0,0,0,0.68)';
 
       ctx.fillStyle = bg;
@@ -1087,10 +1060,18 @@ export function AnalyticsPage({
 
   const isDark = theme === 'dark';
   const isEink = theme === 'eink';
-  const inkColor = isDark ? '#ffffff' : isEink ? '#161614' : '#000000';
-  const invertedInk = isDark ? '#000000' : isEink ? '#f2efe8' : '#ffffff';
-  const gridColor = isDark ? 'rgba(255,255,255,0.14)' : 'rgba(0,0,0,0.12)';
-  const subtleInk = isDark ? 'rgba(255,255,255,0.75)' : 'rgba(0,0,0,0.72)';
+  const inkColor = isDark ? '#ffffff' : isEink ? '#171614' : '#000000';
+  const invertedInk = isDark ? '#000000' : isEink ? '#f2efe6' : '#ffffff';
+  const gridColor = isDark
+    ? 'rgba(255,255,255,0.14)'
+    : isEink
+      ? 'rgba(23,22,20,0.13)'
+      : 'rgba(0,0,0,0.12)';
+  const subtleInk = isDark
+    ? 'rgba(255,255,255,0.75)'
+    : isEink
+      ? 'rgba(23,22,20,0.72)'
+      : 'rgba(0,0,0,0.72)';
   const hatchPatternId = isDark ? 'break-hatch-page-dark' : 'break-hatch-page-light';
   const manualPatternId = isDark ? 'manual-stripe-page-dark' : 'manual-stripe-page-light';
   const lineAreaGradId = isDark ? 'line-area-grad-dark' : 'line-area-grad-light';
@@ -1154,8 +1135,14 @@ export function AnalyticsPage({
 
   return (
     <div className="min-h-dvh w-full overflow-x-hidden bg-white dark:bg-black text-black dark:text-white transition-colors duration-300">
-      {/* Clean Sticky Blurred 3-Zone Header */}
-      <header className="sticky top-0 z-30 bg-white/90 dark:bg-black/90 backdrop-blur-md border-b border-black/15 dark:border-white/20 pt-[env(safe-area-inset-top)]">
+      {/* Clean Minimal Sticky Header */}
+      <header
+        className={`sticky top-0 z-30 border-b pt-[env(safe-area-inset-top)] ${
+          isEink
+            ? 'bg-[#f2efe6]/95 border-[#171614]/20'
+            : 'bg-white/90 dark:bg-black/90 backdrop-blur-md border-black/15 dark:border-white/20'
+        }`}
+      >
         <div className="max-w-6xl mx-auto px-4 sm:px-8 h-16 flex items-center justify-between gap-2 sm:gap-4">
           <button
             type="button"
@@ -1167,8 +1154,7 @@ export function AnalyticsPage({
           </button>
 
           <h1 className="min-w-0 truncate text-base sm:text-lg font-bold tracking-tight">
-            <span className="sm:hidden">Analytics</span>
-            <span className="hidden sm:inline">Deep Focus Analytics</span>
+            Analytics
           </h1>
 
           <div className="flex items-center gap-2 shrink-0">
@@ -1189,23 +1175,147 @@ export function AnalyticsPage({
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 sm:py-2 text-xs font-bold rounded-lg disabled:opacity-35 disabled:cursor-not-allowed ${bwOptionBtn(false)}`}
             >
               <Download className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Export CSV</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => window.print()}
-              className={`hidden sm:inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold rounded-lg ${bwOptionBtn(false)}`}
-            >
-              <Printer className="w-3.5 h-3.5" />
-              <span>Print</span>
+              <span className="hidden sm:inline">CSV</span>
             </button>
           </div>
         </div>
       </header>
 
-      <main className="max-w-6xl mx-auto px-4 sm:px-8 py-6 sm:py-9 pb-[max(2rem,env(safe-area-inset-bottom))] space-y-7">
-        {/* Control Toolbar: Range Pill, Period Navigation & Clear Logs */}
-        <div className="flex flex-wrap items-center justify-between gap-3.5 pb-5 border-b-2 border-black/15 dark:border-white/20">
+      <main className="max-w-6xl mx-auto px-4 sm:px-8 py-6 sm:py-8 pb-[max(2rem,env(safe-area-inset-bottom))] space-y-6">
+        {/* PRIORITY #1: HERO STUDIED TIME IN BIG DISPLAY FONT */}
+        <motion.section
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
+          className={`grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch`}
+        >
+          {/* Today's Studied Hero Card */}
+          <div
+            className={`lg:col-span-7 rounded-2xl border-2 p-5 sm:p-7 flex flex-col justify-between gap-5 ${
+              isEink
+                ? 'border-[#171614] bg-[#1D1C19] text-[#F4F1E8]'
+                : 'border-black dark:border-white bg-black text-white dark:bg-white dark:text-black'
+            }`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <span className="text-xs font-extrabold uppercase tracking-[0.14em] opacity-80">
+                  Today&apos;s Studied Time
+                </span>
+                {deepMetrics.todayVsYesterdayPct !== null && (
+                  <span className="text-xs font-bold font-mono-tabular opacity-90">
+                    ·{' '}
+                    {deepMetrics.todayVsYesterdayPct > 0
+                      ? `▲ +${deepMetrics.todayVsYesterdayPct}%`
+                      : deepMetrics.todayVsYesterdayPct < 0
+                        ? `▼ ${deepMetrics.todayVsYesterdayPct}%`
+                        : '0%'}{' '}
+                    vs yesterday
+                  </span>
+                )}
+              </div>
+
+              <div className="flex items-center gap-2">
+                {onAddStudiedSession && (
+                  <button
+                    type="button"
+                    onClick={openAddStudiedPanel}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-current/40 text-xs font-bold hover:bg-white hover:text-black dark:hover:bg-black dark:hover:text-white transition-colors cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Add Time</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={handleExportShareCard}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-current/40 text-xs font-bold hover:bg-white hover:text-black dark:hover:bg-black dark:hover:text-white transition-colors cursor-pointer"
+                >
+                  <Share2 className="w-3.5 h-3.5" />
+                  <span>{cardShareStatus ?? 'Share'}</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-baseline justify-between gap-4">
+              <div className="text-6xl sm:text-7xl md:text-[5.25rem] font-extrabold font-mono-tabular tracking-tight leading-none">
+                {formatDurationMinutes(deepMetrics.todayFocusMinutes)}
+              </div>
+              <div className="text-right font-mono-tabular">
+                <div className="text-2xl sm:text-3xl font-extrabold leading-none">
+                  {deepMetrics.goalProgressPct}%
+                </div>
+                <div className="text-xs opacity-75 mt-1">
+                  of {formatDurationMinutes(settings.dailyGoalMinutes)} goal
+                </div>
+              </div>
+            </div>
+
+            <div className="h-2.5 w-full rounded-full border border-current/60 p-0.5 overflow-hidden">
+              <motion.div
+                className={`h-full rounded-full ${
+                  isEink ? 'bg-[#F4F1E8]' : 'bg-white dark:bg-black'
+                }`}
+                initial={{ width: 0 }}
+                animate={{ width: `${deepMetrics.goalProgressPct}%` }}
+                transition={{ duration: 0.6, ease: [0.22, 1, 0.36, 1] }}
+              />
+            </div>
+          </div>
+
+          {/* Selected Period Studied & Streak Card */}
+          <div
+            className={`lg:col-span-5 rounded-2xl border p-5 sm:p-7 flex flex-col justify-between gap-4 ${
+              isEink
+                ? 'border-[#171614]/25 bg-[#EAE5D8] text-[#171614]'
+                : 'border-black/20 dark:border-white/25 bg-white dark:bg-black'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-extrabold uppercase tracking-[0.12em] opacity-70">
+                {range === 'daily'
+                  ? `${periodLabel} Studied`
+                  : range === 'weekly'
+                    ? 'Weekly Studied'
+                    : '30-Day Studied'}
+              </span>
+              {periodDeltaPct !== null && (
+                <span className="text-xs font-bold font-mono-tabular opacity-85">
+                  {periodDeltaPct > 0
+                    ? `▲ +${periodDeltaPct}%`
+                    : periodDeltaPct < 0
+                      ? `▼ ${periodDeltaPct}%`
+                      : '0%'}
+                </span>
+              )}
+            </div>
+
+            <div className="text-5xl sm:text-6xl font-extrabold font-mono-tabular tracking-tight leading-none">
+              {formatDurationMinutes(deepMetrics.focusMinutes)}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-black/12 dark:border-white/15 text-xs font-mono-tabular">
+              <div>
+                <span className="opacity-65">Sessions: </span>
+                <strong>{deepMetrics.focusSessions}</strong>
+                {deepMetrics.manualFocusMinutes > 0 && (
+                  <span className="opacity-70">
+                    {' '}
+                    ({formatDurationMinutes(deepMetrics.manualFocusMinutes)} added)
+                  </span>
+                )}
+              </div>
+              <div>
+                <span className="opacity-65">Streak: </span>
+                <strong>{deepMetrics.currentStreak}d</strong>
+                <span className="opacity-65"> (Best {deepMetrics.bestStreak}d)</span>
+              </div>
+            </div>
+          </div>
+        </motion.section>
+
+        {/* Control Toolbar: Range Pill & Period Navigation */}
+        <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-black/15 dark:border-white/20">
           <div className="inline-flex p-1 rounded-xl border-2 border-black dark:border-white bg-white dark:bg-black">
             {(
               [
@@ -1283,26 +1393,18 @@ export function AnalyticsPage({
               </button>
             )}
           </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              disabled={sessions.length === 0}
-              onClick={onClearHistory}
-              className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold rounded-lg disabled:opacity-35 disabled:cursor-not-allowed ${bwSolidBtn}`}
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-              <span>Clear Logs</span>
-            </button>
-          </div>
         </div>
 
-        {/* 1. MAIN HERO VISUALIZATION: Clean Bar Graph + Smooth Animated Line Graph */}
+        {/* 1. MAIN VISUALIZATION: Clean Bar Graph + Smooth Animated Line Graph */}
         <motion.section
-          initial={{ opacity: 0, y: 14 }}
+          initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.36, ease: [0.22, 1, 0.36, 1] }}
-          className="min-w-0 rounded-2xl border border-black/20 dark:border-white/25 bg-white dark:bg-black p-4 sm:p-6 space-y-5 shadow-[0_14px_40px_rgba(0,0,0,0.05)] dark:shadow-[0_14px_40px_rgba(255,255,255,0.04)]"
+          transition={{ duration: 0.34, delay: 0.04, ease: [0.22, 1, 0.36, 1] }}
+          className={`min-w-0 rounded-2xl border p-4 sm:p-6 space-y-5 ${
+            isEink
+              ? 'border-[#171614]/22 bg-[#EAE5D8]'
+              : 'border-black/20 dark:border-white/25 bg-white dark:bg-black shadow-[0_14px_40px_rgba(0,0,0,0.05)] dark:shadow-[0_14px_40px_rgba(255,255,255,0.04)]'
+          }`}
         >
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div className="min-w-0">
@@ -2256,769 +2358,24 @@ export function AnalyticsPage({
           </div>
         </motion.section>
 
-        {/* 2. Clean 4-Card KPI Strip */}
-        <motion.section
-          initial={{ opacity: 0, y: 12 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.35, delay: 0.06, ease: [0.22, 1, 0.36, 1] }}
-          className="grid grid-cols-2 lg:grid-cols-4 gap-4"
-        >
-          {/* Primary Inverted High-Contrast Hero Metric: Today's Fresh Measurement */}
-          <div className="min-w-0 rounded-2xl border-2 border-black dark:border-white bg-black text-white dark:bg-white dark:text-black p-4 sm:p-5 flex flex-col justify-between gap-2">
-            <div className="flex items-center justify-between gap-1.5">
-              <span className="text-xs font-bold uppercase tracking-wider opacity-85">
-                Today&apos;s Studied
-              </span>
-              {onAddStudiedSession ? (
-                <button
-                  type="button"
-                  onClick={openAddStudiedPanel}
-                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-current/40 text-[10px] font-bold hover:bg-white hover:text-black dark:hover:bg-black dark:hover:text-white transition-colors cursor-pointer"
-                >
-                  <Plus className="w-3 h-3" />
-                  <span>Add</span>
-                </button>
-              ) : (
-                deepMetrics.todayVsYesterdayPct !== null && (
-                  <span className="text-[11px] font-bold font-mono-tabular opacity-90">
-                    {deepMetrics.todayVsYesterdayPct > 0
-                      ? `▲ +${deepMetrics.todayVsYesterdayPct}%`
-                      : deepMetrics.todayVsYesterdayPct < 0
-                        ? `▼ ${deepMetrics.todayVsYesterdayPct}%`
-                        : '0%'}
-                  </span>
-                )
-              )}
-            </div>
-            <div className="flex items-baseline justify-between gap-2">
-              <div className="text-3xl sm:text-4xl font-bold font-mono-tabular">
-                {formatDurationMinutes(deepMetrics.todayFocusMinutes)}
-              </div>
-              {onAddStudiedSession && deepMetrics.todayVsYesterdayPct !== null && (
-                <span className="text-[11px] font-bold font-mono-tabular opacity-85">
-                  {deepMetrics.todayVsYesterdayPct > 0
-                    ? `▲ +${deepMetrics.todayVsYesterdayPct}%`
-                    : deepMetrics.todayVsYesterdayPct < 0
-                      ? `▼ ${deepMetrics.todayVsYesterdayPct}%`
-                      : '0%'}
-                </span>
-              )}
-            </div>
-            <div className="space-y-1.5">
-              <div className="text-xs font-mono-tabular opacity-85">
-                {deepMetrics.todayFocusMinutes > 0
-                  ? `${deepMetrics.goalProgressPct}% of ${formatDurationMinutes(settings.dailyGoalMinutes)} goal`
-                  : `Fresh day · Goal ${formatDurationMinutes(settings.dailyGoalMinutes)}`}
-              </div>
-              <div className="h-1.5 w-full rounded-full border border-current p-px overflow-hidden">
-                <motion.div
-                  className="h-full bg-white dark:bg-black rounded-full"
-                  initial={{ width: 0 }}
-                  animate={{ width: `${deepMetrics.goalProgressPct}%` }}
-                  transition={{ duration: 0.6, ease: [0.22, 1, 0.36, 1] }}
-                />
-              </div>
-            </div>
-          </div>
-
-          <div className="min-w-0 rounded-2xl border border-black/15 dark:border-white/20 bg-white dark:bg-black p-4 sm:p-5 flex flex-col justify-between gap-2">
-            <div className="text-xs font-bold uppercase tracking-wider text-black/65 dark:text-white/70">
-              {range === 'daily' ? 'Selected Day' : range === 'weekly' ? 'Weekly Total' : '30-Day Total'}
-            </div>
-            <div className="text-3xl sm:text-4xl font-bold font-mono-tabular">
-              {formatDurationMinutes(deepMetrics.focusMinutes)}
-            </div>
-            <div className="text-xs font-mono-tabular text-black/70 dark:text-white/75">
-              {deepMetrics.manualFocusMinutes > 0
-                ? `${formatDurationMinutes(deepMetrics.measuredFocusMinutes)} + ${formatDurationMinutes(deepMetrics.manualFocusMinutes)} added`
-                : `${deepMetrics.focusSessions} sessions · ${deepMetrics.focusSharePct}% focus`}
-            </div>
-          </div>
-
-          <div className="min-w-0 rounded-2xl border border-black/15 dark:border-white/20 bg-white dark:bg-black p-4 sm:p-5 flex flex-col justify-between gap-2">
-            <div className="text-xs font-bold uppercase tracking-wider text-black/65 dark:text-white/70">
-              Focus Purity &amp; Presence
-            </div>
-            <div className="text-3xl sm:text-4xl font-bold font-mono-tabular">
-              {deepMetrics.presenceRatePct !== null
-                ? `${deepMetrics.presenceRatePct}%`
-                : `${todayDebrief.purityPct}%`}
-            </div>
-            <div className="text-xs font-mono-tabular text-black/70 dark:text-white/75">
-              {deepMetrics.distractionsPerHour.toFixed(1)} urges/hr ·{' '}
-              {deepMetrics.presenceTotal > 0
-                ? `${deepMetrics.presenceConfirmed}/${deepMetrics.presenceTotal} present`
-                : `${formatDurationMinutes(deepMetrics.breakMinutes)} breaks`}
-            </div>
-          </div>
-
-          <div className="min-w-0 rounded-2xl border border-black/15 dark:border-white/20 bg-white dark:bg-black p-4 sm:p-5 flex flex-col justify-between gap-2">
-            <div className="text-xs font-bold uppercase tracking-wider text-black/65 dark:text-white/70">
-              Consistency Streak
-            </div>
-            <div className="text-3xl sm:text-4xl font-bold font-mono-tabular">
-              {deepMetrics.currentStreak}d
-            </div>
-            <div className="text-xs font-mono-tabular text-black/70 dark:text-white/75">
-              Best {deepMetrics.bestStreak}d · {xpState.totalXp} XP ({monolithRank.name})
-            </div>
-          </div>
-        </motion.section>
-
-        {/* 3. 24-Hour Polar Clock (5 cols) + Mastery Progression & Streak Shield (7 cols) */}
-        <section className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
-          <div className="min-w-0 lg:col-span-5 rounded-2xl border border-black/15 dark:border-white/20 p-5 sm:p-6 flex flex-col justify-between">
-            <div className="flex items-center justify-between gap-2">
-              <div>
-                <h2 className="text-base font-bold">24-Hour Polar Clock</h2>
-                <p className="text-xs text-black/65 dark:text-white/70 mt-0.5">
-                  Hourly focus density.
-                </p>
-              </div>
-              <span className="text-xs font-mono-tabular font-bold text-black/80 dark:text-white/85 shrink-0">
-                {hoveredPolarHour !== null
-                  ? `${String(hoveredPolarHour).padStart(2, '0')}:00 · ${formatDurationMinutes(deepMetrics.hourHistogram[hoveredPolarHour])}`
-                  : deepMetrics.peakHour >= 0
-                    ? `Peak ${String(deepMetrics.peakHour).padStart(2, '0')}:00`
-                    : 'No Peak'}
-              </span>
-            </div>
-
-            <div className="my-4 flex items-center justify-center">
-              <svg
-                viewBox="0 0 260 260"
-                className="block w-full max-w-[240px] h-auto"
-                role="img"
-                aria-label="24-hour radial focus clock"
-              >
-                {[38, 64, 90].map((r) => (
-                  <circle
-                    key={r}
-                    cx="130"
-                    cy="130"
-                    r={r}
-                    fill="none"
-                    stroke={r === 90 ? inkColor : gridColor}
-                    strokeWidth={r === 90 ? 1.5 : 1}
-                    strokeOpacity={r === 90 ? 0.85 : 1}
-                    strokeDasharray={r === 90 ? undefined : '2 4'}
-                  />
-                ))}
-
-                {deepMetrics.hourHistogram.map((mins, hr) => {
-                  const angleRad = ((hr / 24) * 360 - 90) * (Math.PI / 180);
-                  const innerR = 38;
-                  const maxLen = 50;
-                  const len =
-                    mins > 0 ? Math.max(6, (mins / deepMetrics.maxHourMins) * maxLen) : 3;
-                  const x1 = 130 + Math.cos(angleRad) * innerR;
-                  const y1 = 130 + Math.sin(angleRad) * innerR;
-                  const x2 = 130 + Math.cos(angleRad) * (innerR + len);
-                  const y2 = 130 + Math.sin(angleRad) * (innerR + len);
-                  const isHovered = hoveredPolarHour === hr;
-                  return (
-                    <g
-                      key={hr}
-                      onMouseEnter={() => setHoveredPolarHour(hr)}
-                      onMouseLeave={() => setHoveredPolarHour(null)}
-                      className="cursor-pointer"
-                    >
-                      <line
-                        x1={x1}
-                        y1={y1}
-                        x2={x2}
-                        y2={y2}
-                        stroke={inkColor}
-                        strokeWidth={isHovered ? 7 : mins > 0 ? 5.2 : 1.75}
-                        strokeLinecap="round"
-                        strokeOpacity={
-                          mins === 0 ? 0.28 : hoveredPolarHour === null || isHovered ? 1 : 0.5
-                        }
-                      />
-                    </g>
-                  );
-                })}
-
-                {[
-                  { label: '00', x: 130, y: 20 },
-                  { label: '06', x: 240, y: 130 },
-                  { label: '12', x: 130, y: 240 },
-                  { label: '18', x: 20, y: 130 },
-                ].map((m) => (
-                  <text
-                    key={m.label}
-                    x={m.x}
-                    y={m.y}
-                    textAnchor="middle"
-                    dominantBaseline="central"
-                    fill={inkColor}
-                    fontSize="11.5"
-                    fontWeight="700"
-                    fontFamily="var(--font-mono)"
-                  >
-                    {m.label}
-                  </text>
-                ))}
-
-                {/* High-contrast solid center hub */}
-                <circle cx="130" cy="130" r="34" fill={inkColor} />
-                <text
-                  x="130"
-                  y="123"
-                  textAnchor="middle"
-                  fill={invertedInk}
-                  fontSize="9"
-                  fontWeight="700"
-                  fontFamily="var(--font-sans)"
-                >
-                  PEAK HOUR
-                </text>
-                <text
-                  x="130"
-                  y="140"
-                  textAnchor="middle"
-                  fill={invertedInk}
-                  fontSize="13.5"
-                  fontWeight="700"
-                  fontFamily="var(--font-mono)"
-                >
-                  {deepMetrics.peakHour >= 0
-                    ? `${String(deepMetrics.peakHour).padStart(2, '0')}:00`
-                    : '—'}
-                </text>
-              </svg>
-            </div>
-          </div>
-
-          <div className="min-w-0 lg:col-span-7 rounded-2xl border border-black/15 dark:border-white/20 p-5 sm:p-6 flex flex-col justify-between gap-4">
-            <div className="flex items-center justify-between gap-4">
-              <div>
-                <div className="text-xs font-bold uppercase tracking-wider text-black/65 dark:text-white/70">
-                  Mastery Progression
-                </div>
-                <h2 className="text-xl font-bold mt-0.5">{monolithRank.name}</h2>
-                <p className="text-xs text-black/70 dark:text-white/75 mt-1 font-mono-tabular">
-                  {monolithRank.nextXp !== null
-                    ? `${Math.max(0, monolithRank.nextXp - xpState.totalXp)} XP to ${
-                        MONOLITH_RANKS[monolithRank.tier]?.name ?? 'Next Rank'
-                      }`
-                    : 'Highest Monolith Rank achieved'}
-                </p>
-              </div>
-
-              {/* High-Contrast Monochrome Rank Emblem */}
-              <svg
-                viewBox="0 0 64 64"
-                className="w-16 h-16 shrink-0"
-                aria-label={`${monolithRank.name} emblem`}
-              >
-                <circle
-                  cx="32"
-                  cy="32"
-                  r="28"
-                  fill="none"
-                  stroke={inkColor}
-                  strokeWidth="2"
-                />
-                {Array.from({ length: monolithRank.tier + 2 }, (_, idx) => {
-                  const angle =
-                    ((idx / (monolithRank.tier + 2)) * 360 - 90) * (Math.PI / 180);
-                  const x = 32 + Math.cos(angle) * 20;
-                  const y = 32 + Math.sin(angle) * 20;
-                  return (
-                    <line
-                      key={idx}
-                      x1="32"
-                      y1="32"
-                      x2={x}
-                      y2={y}
-                      stroke={inkColor}
-                      strokeWidth="1.75"
-                      strokeOpacity="0.65"
-                    />
-                  );
-                })}
-                <polygon
-                  points={Array.from({ length: monolithRank.tier + 2 }, (_, idx) => {
-                    const angle =
-                      ((idx / (monolithRank.tier + 2)) * 360 - 90) * (Math.PI / 180);
-                    return `${(32 + Math.cos(angle) * 20).toFixed(1)},${(
-                      32 +
-                      Math.sin(angle) * 20
-                    ).toFixed(1)}`;
-                  }).join(' ')}
-                  fill="none"
-                  stroke={inkColor}
-                  strokeWidth="2.2"
-                />
-                <circle cx="32" cy="32" r="5" fill={inkColor} />
-              </svg>
-            </div>
-
-            <div className="space-y-4">
-              <div>
-                <div className="flex items-center justify-between text-xs font-bold font-mono-tabular mb-1.5">
-                  <span>{monolithRank.minXp} XP</span>
-                  <span>
-                    {monolithRank.nextXp !== null ? `${monolithRank.nextXp} XP` : '700+ XP'}
-                  </span>
-                </div>
-                <div className="h-3 w-full rounded-full border border-black/35 dark:border-white/35 p-0.5 overflow-hidden">
-                  <motion.div
-                    className="h-full bg-black dark:bg-white rounded-full"
-                    initial={{ width: 0 }}
-                    animate={{
-                      width: `${
-                        monolithRank.nextXp === null
-                          ? 100
-                          : Math.min(
-                              100,
-                              Math.round(
-                                ((xpState.totalXp - monolithRank.minXp) /
-                                  Math.max(1, monolithRank.nextXp - monolithRank.minXp)) *
-                                  100,
-                              ),
-                            )
-                      }%`,
-                    }}
-                    transition={{ duration: 0.6, ease: [0.22, 1, 0.36, 1] }}
-                  />
-                </div>
-              </div>
-
-              {/* Habit Momentum (7d vs 30d) + Rank Forecast + Monolith Honors */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-1 text-xs">
-                <div className="rounded-xl bg-black/[0.03] dark:bg-white/[0.04] px-3 py-2.5">
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-black/60 dark:text-white/65">
-                    7d Momentum
-                  </div>
-                  <div className="font-mono-tabular font-extrabold text-sm mt-0.5">
-                    {deepMetrics.momentumPct > 0
-                      ? `+${deepMetrics.momentumPct}%`
-                      : `${deepMetrics.momentumPct}%`}
-                  </div>
-                  <div className="text-[10px] font-mono-tabular text-black/60 dark:text-white/65">
-                    {formatDurationMinutes(deepMetrics.avg7dMin)}/d avg
-                  </div>
-                </div>
-
-                <div className="rounded-xl bg-black/[0.03] dark:bg-white/[0.04] px-3 py-2.5">
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-black/60 dark:text-white/65">
-                    Rank ETA
-                  </div>
-                  <div className="font-mono-tabular font-extrabold text-sm mt-0.5">
-                    {monolithRank.nextXp === null
-                      ? 'Maxed'
-                      : deepMetrics.dailyXpPace >= 0.5
-                        ? `~${Math.max(
-                            1,
-                            Math.ceil((monolithRank.nextXp - xpState.totalXp) / deepMetrics.dailyXpPace),
-                          )}d`
-                        : '—'}
-                  </div>
-                  <div className="text-[10px] font-mono-tabular text-black/60 dark:text-white/65">
-                    {monolithRank.nextXp === null ? 'Sovereign' : `${Math.round(deepMetrics.dailyXpPace)} XP/day`}
-                  </div>
-                </div>
-
-                <div className="rounded-xl bg-black/[0.03] dark:bg-white/[0.04] px-3 py-2.5">
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-black/60 dark:text-white/65">
-                    100h Century
-                  </div>
-                  <div className="font-mono-tabular font-extrabold text-sm mt-0.5">
-                    {Math.min(100, Math.round(deepMetrics.totalLifetimeHours))}h
-                  </div>
-                  <div className="text-[10px] font-mono-tabular text-black/60 dark:text-white/65">
-                    {deepMetrics.totalLifetimeHours >= 100 ? 'Unlocked' : 'Lifetime'}
-                  </div>
-                </div>
-
-                <div className="rounded-xl bg-black/[0.03] dark:bg-white/[0.04] px-3 py-2.5">
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-black/60 dark:text-white/65">
-                    Zero-Urge · Dawn
-                  </div>
-                  <div className="font-mono-tabular font-extrabold text-sm mt-0.5">
-                    {deepMetrics.zeroUrgeBlocks} · {deepMetrics.dawnBlocks}
-                  </div>
-                  <div className="text-[10px] font-mono-tabular text-black/60 dark:text-white/65">
-                    Pure · 04–08h
-                  </div>
-                </div>
-              </div>
-
-              {onActivateStreakShield && (
-                <div className="pt-3 border-t border-black/10 dark:border-white/15 flex flex-wrap items-center justify-between gap-3">
-                  <div className="min-w-0">
-                    <div className="text-xs font-bold flex items-center gap-1.5">
-                      <Shield className="w-3.5 h-3.5 shrink-0" />
-                      Streak Freeze Shield
-                    </div>
-                    <div className="text-xs text-black/65 dark:text-white/70 font-mono-tabular">
-                      {(xpState.shieldedDayKeys?.length ?? 0)} active · Cost{' '}
-                      {STREAK_SHIELD_COST_XP} XP
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={
-                      !deepMetrics.shieldCandidateKey ||
-                      xpState.totalXp < STREAK_SHIELD_COST_XP
-                    }
-                    onClick={() => {
-                      if (deepMetrics.shieldCandidateKey) {
-                        onActivateStreakShield(deepMetrics.shieldCandidateKey);
-                      }
-                    }}
-                    className={`px-3 py-1.5 text-xs font-bold rounded-lg disabled:opacity-35 disabled:cursor-not-allowed ${bwSolidBtn}`}
-                  >
-                    {deepMetrics.shieldCandidateLabel
-                      ? `Shield ${deepMetrics.shieldCandidateLabel}`
-                      : 'Shielded'}
-                  </button>
-                </div>
-              )}
-            </div>
-          </div>
-
-        </section>
-
-        {/* 4. End-of-Day Debrief */}
-        <section className="rounded-2xl border border-black/15 dark:border-white/20 p-5 sm:p-6 flex flex-col justify-between gap-4">
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div>
-                <h2 className="text-base font-bold">End-of-Day Debrief</h2>
-                <p className="text-xs text-black/70 dark:text-white/75 mt-0.5">
-                  {new Date().toLocaleDateString(undefined, {
-                    weekday: 'long',
-                    month: 'short',
-                    day: 'numeric',
-                  })}{' '}
-                  · Personal Peak Window:{' '}
-                  <span className="font-mono-tabular font-bold">
-                    {globalPeakHour !== null
-                      ? `${String(globalPeakHour).padStart(2, '0')}:00`
-                      : 'Building'}
-                  </span>
-                </p>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2">
-                <motion.button
-                  type="button"
-                  whileTap={{ scale: 0.96 }}
-                  onClick={() => void handleExportShareCard()}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-lg ${bwSolidBtn}`}
-                >
-                  <Share2 className="w-3.5 h-3.5" />
-                  <span>{cardShareStatus ?? 'Share Card'}</span>
-                </motion.button>
-                <button
-                  type="button"
-                  onClick={() => void handleCopyDebrief()}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-lg ${bwSolidBtn}`}
-                >
-                  {debriefCopied ? (
-                    <Check className="w-3.5 h-3.5" />
-                  ) : (
-                    <Copy className="w-3.5 h-3.5" />
-                  )}
-                  {debriefCopied ? 'Copied' : 'Copy Summary'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => window.print()}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-lg ${bwSolidBtn}`}
-                >
-                  <Printer className="w-3.5 h-3.5" />
-                  Print
-                </button>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2">
-              <div className="rounded-xl bg-black text-white dark:bg-white dark:text-black p-3.5">
-                <div className="text-[11px] font-bold uppercase tracking-wide opacity-80">
-                  Today Focused
-                </div>
-                <div className="text-xl font-bold font-mono-tabular mt-1">
-                  {formatDurationMinutes(todayDebrief.focusMin)}
-                </div>
-              </div>
-              <div className="rounded-xl bg-black/[0.03] dark:bg-white/[0.04] p-3.5">
-                <div className="text-[11px] font-bold uppercase tracking-wide text-black/65 dark:text-white/70">
-                  Zero-Urge Rate
-                </div>
-                <div className="text-xl font-bold font-mono-tabular mt-1">
-                  {todayDebrief.purityPct}%
-                </div>
-              </div>
-              <div className="rounded-xl bg-black/[0.03] dark:bg-white/[0.04] p-3.5">
-                <div className="text-[11px] font-bold uppercase tracking-wide text-black/65 dark:text-white/70">
-                  Urges Resisted
-                </div>
-                <div className="text-xl font-bold font-mono-tabular mt-1">
-                  {todayDebrief.urgesToday}
-                </div>
-              </div>
-              <div className="rounded-xl bg-black/[0.03] dark:bg-white/[0.04] p-3.5">
-                <div className="text-[11px] font-bold uppercase tracking-wide text-black/65 dark:text-white/70">
-                  Session XP
-                </div>
-                <div className="text-xl font-bold font-mono-tabular mt-1">
-                  +{todayDebrief.xpToday} XP
-                </div>
-              </div>
-            </div>
-        </section>
-
-        {/* 4. Day Rhythm Timeline Strip & Mode Split */}
-        <section className="rounded-2xl border border-black/15 dark:border-white/20 p-5 sm:p-6 space-y-5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h2 className="text-base font-bold">Day Rhythm Timeline Strip</h2>
-              <p className="text-xs text-black/65 dark:text-white/70 mt-0.5">
-                Focus blocks (solid) and breaks (hatched) for {deepMetrics.rhythmDateLabel}.
-              </p>
-            </div>
-            <span className="text-xs font-mono-tabular font-bold text-black/75 dark:text-white/80">
-              {deepMetrics.rhythmSegments.length} blocks
-            </span>
-          </div>
-
-          <div>
-            <div className="relative h-14 w-full rounded-xl border border-black/25 dark:border-white/25 overflow-hidden bg-white dark:bg-black">
-              {[25, 50, 75].map((pct) => (
-                <div
-                  key={pct}
-                  className="absolute top-0 bottom-0 w-px bg-black/15 dark:bg-white/20"
-                  style={{ left: `${pct}%` }}
-                />
-              ))}
-              {deepMetrics.rhythmSegments.map((seg) => (
-                <div
-                  key={seg.id}
-                  title={`${seg.type === 'focus' ? 'Focus' : 'Break'} (${formatDurationMinutes(seg.durationMinutes)}) · ${seg.timeLabel}`}
-                  className={`absolute top-1.5 bottom-1.5 rounded-[4px] ${
-                    seg.type === 'focus'
-                      ? 'bg-black dark:bg-white'
-                      : 'border border-black dark:border-white'
-                  }`}
-                  style={{
-                    left: `${seg.startPct}%`,
-                    width: `${seg.widthPct}%`,
-                    backgroundImage:
-                      seg.type === 'break'
-                        ? isDark
-                          ? 'repeating-linear-gradient(-45deg, #ffffff, #ffffff 1.5px, transparent 1.5px, transparent 4px)'
-                          : 'repeating-linear-gradient(-45deg, #000000, #000000 1.5px, transparent 1.5px, transparent 4px)'
-                        : undefined,
-                  }}
-                />
-              ))}
-            </div>
-            <div className="flex justify-between text-xs font-bold font-mono-tabular text-black/70 dark:text-white/75 mt-2">
-              <span>00:00</span>
-              <span>06:00</span>
-              <span>12:00</span>
-              <span>18:00</span>
-              <span>24:00</span>
-            </div>
-          </div>
-
-          <div className="pt-4 border-t border-black/10 dark:border-white/15 grid grid-cols-1 md:grid-cols-3 gap-5 items-end">
-            <div>
-              <div className="flex items-center justify-between text-xs mb-1.5">
-                <span className="font-bold">Countdown Mode</span>
-                <span className="font-mono-tabular font-semibold">
-                  {formatDurationMinutes(deepMetrics.countdownFocusMin)} ·{' '}
-                  {deepMetrics.countdownCount}
-                </span>
-              </div>
-              <div className="h-4 w-full rounded-lg border border-black/30 dark:border-white/30 p-0.5 overflow-hidden">
-                <motion.div
-                  className="h-full bg-black dark:bg-white rounded-[3px]"
-                  initial={{ width: 0 }}
-                  animate={{
-                    width: `${
-                      deepMetrics.focusMinutes > 0
-                        ? Math.round(
-                            (deepMetrics.countdownFocusMin / deepMetrics.focusMinutes) * 100,
-                          )
-                        : 0
-                    }%`,
-                  }}
-                  transition={{ duration: 0.6, ease: [0.22, 1, 0.36, 1] }}
-                />
-              </div>
-            </div>
-
-            <div>
-              <div className="flex items-center justify-between text-xs mb-1.5">
-                <span className="font-bold">Count Up Mode</span>
-                <span className="font-mono-tabular font-semibold">
-                  {formatDurationMinutes(deepMetrics.countupFocusMin)} ·{' '}
-                  {deepMetrics.countupCount}
-                </span>
-              </div>
-              <div className="h-4 w-full rounded-lg border border-black/30 dark:border-white/30 p-0.5 overflow-hidden">
-                <motion.div
-                  className="h-full rounded-[3px] border border-black dark:border-white"
-                  initial={{ width: 0 }}
-                  animate={{
-                    width: `${
-                      deepMetrics.focusMinutes > 0
-                        ? Math.round(
-                            (deepMetrics.countupFocusMin / deepMetrics.focusMinutes) * 100,
-                          )
-                        : 0
-                    }%`,
-                  }}
-                  transition={{ duration: 0.6, ease: [0.22, 1, 0.36, 1] }}
-                  style={{
-                    backgroundImage: isDark
-                      ? 'repeating-linear-gradient(-45deg, #ffffff, #ffffff 2px, transparent 2px, transparent 5px)'
-                      : 'repeating-linear-gradient(-45deg, #000000, #000000 2px, transparent 2px, transparent 5px)',
-                  }}
-                />
-              </div>
-            </div>
-
-            <div>
-              <div className="flex items-center justify-between text-xs mb-1.5">
-                <span className="font-bold">Today&apos;s Daily Target</span>
-                <span className="font-mono-tabular font-semibold">
-                  {formatDurationMinutes(deepMetrics.todayFocusMinutes)} /{' '}
-                  {formatDurationMinutes(settings.dailyGoalMinutes)} ({deepMetrics.goalProgressPct}%)
-                </span>
-              </div>
-              <div className="h-4 w-full rounded-lg border border-black/30 dark:border-white/30 p-0.5 overflow-hidden">
-                <motion.div
-                  className="h-full bg-black dark:bg-white rounded-[3px]"
-                  initial={{ width: 0 }}
-                  animate={{ width: `${deepMetrics.goalProgressPct}%` }}
-                  transition={{ duration: 0.6, ease: [0.22, 1, 0.36, 1] }}
-                />
-              </div>
-            </div>
-          </div>
-        </section>
-
-        {/* 5. 3-Column Behavioral Matrix */}
-        <section className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-stretch">
-          <div className="min-w-0 rounded-2xl border border-black/15 dark:border-white/20 p-5 sm:p-6">
-            <h2 className="text-base font-bold">Time-of-Day Distribution</h2>
-            <p className="text-xs text-black/65 dark:text-white/70 mt-0.5">
-              Where your focused effort concentrates across 24 hours.
-            </p>
-
-            <div className="mt-5 space-y-4">
-              {deepMetrics.timeBlocks.map((block) => {
-                const pct =
-                  deepMetrics.focusMinutes > 0
-                    ? Math.round((block.minutes / deepMetrics.focusMinutes) * 100)
-                    : 0;
-                return (
-                  <div key={block.label}>
-                    <div className="flex items-center justify-between text-xs mb-1.5">
-                      <span className="font-semibold">{block.label}</span>
-                      <span className="font-mono-tabular font-bold">
-                        {formatDurationMinutes(block.minutes)} ({pct}%)
-                      </span>
-                    </div>
-                    <div className="h-4 w-full rounded-lg border border-black/30 dark:border-white/30 p-0.5 overflow-hidden bg-white dark:bg-black">
-                      <motion.div
-                        className="h-full bg-black dark:bg-white rounded-[3px]"
-                        initial={{ width: 0 }}
-                        animate={{ width: `${pct}%` }}
-                        transition={{ duration: 0.55, ease: [0.22, 1, 0.36, 1] }}
-                      />
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-
-          <div className="min-w-0 rounded-2xl border border-black/15 dark:border-white/20 p-5 sm:p-6 flex flex-col justify-between">
-            <div>
-              <div className="flex items-center justify-between gap-2">
-                <h2 className="text-base font-bold">Distraction Trigger Timing</h2>
-                <span className="text-xs font-mono-tabular font-bold text-black/75 dark:text-white/80">
-                  {deepMetrics.totalDistractions} urges
-                </span>
-              </div>
-              <p className="text-xs text-black/65 dark:text-white/70 mt-0.5">
-                When distraction urges surface inside a focus block.
-              </p>
-
-              <div className="mt-5 space-y-4">
-                {(
-                  [
-                    {
-                      label: 'Startup Resistance (0–10m)',
-                      count: deepMetrics.urgeTiming.early,
-                    },
-                    {
-                      label: 'Mid-Block Drift (10–20m)',
-                      count: deepMetrics.urgeTiming.mid,
-                    },
-                    {
-                      label: 'Late Fatigue (20m+)',
-                      count: deepMetrics.urgeTiming.late,
-                    },
-                  ] as const
-                ).map((phaseBucket) => {
-                  const totalUrgeSum =
-                    deepMetrics.urgeTiming.early +
-                    deepMetrics.urgeTiming.mid +
-                    deepMetrics.urgeTiming.late;
-                  const pct =
-                    totalUrgeSum > 0
-                      ? Math.round((phaseBucket.count / totalUrgeSum) * 100)
-                      : 0;
-                  return (
-                    <div key={phaseBucket.label}>
-                      <div className="flex items-center justify-between text-xs mb-1.5">
-                        <span className="font-semibold">{phaseBucket.label}</span>
-                        <span className="font-mono-tabular font-bold">
-                          {phaseBucket.count} ({pct}%)
-                        </span>
-                      </div>
-                      <div className="h-4 w-full rounded-lg border border-black/30 dark:border-white/30 p-0.5 overflow-hidden bg-white dark:bg-black">
-                        <motion.div
-                          className="h-full bg-black dark:bg-white rounded-[3px]"
-                          initial={{ width: 0 }}
-                          animate={{ width: `${pct}%` }}
-                          transition={{ duration: 0.55, ease: [0.22, 1, 0.36, 1] }}
-                        />
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-
-            <p className="text-xs text-black/70 dark:text-white/75 mt-4 pt-3 border-t border-black/10 dark:border-white/15 font-medium">
-              {deepMetrics.totalDistractions === 0
-                ? 'Zero urges logged in this window.'
-                : deepMetrics.urgeTiming.early >= deepMetrics.urgeTiming.mid &&
-                    deepMetrics.urgeTiming.early >= deepMetrics.urgeTiming.late
-                  ? 'Tip: Use 5m Ignition Start to bypass early 0–10m startup friction.'
-                  : deepMetrics.urgeTiming.late >= deepMetrics.urgeTiming.mid
-                    ? 'Tip: Late-block fatigue detected — try 25–35m intervals with movement breaks.'
-                    : 'Tip: Mid-block drift detected — try Brown Noise or 40Hz Gamma soundscape.'}
-            </p>
-          </div>
-
-          <div className="min-w-0 rounded-2xl border border-black/15 dark:border-white/20 p-5 sm:p-6 flex flex-col justify-between">
+        {/* 2. Clean 2-Column Focus Density & Time Breakdown */}
+        <section className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-stretch">
+          {/* Focus Density Mosaic (28D / 365D) */}
+          <div
+            className={`min-w-0 rounded-2xl border p-5 sm:p-6 flex flex-col justify-between ${
+              isEink
+                ? 'border-[#171614]/22 bg-[#EAE5D8]'
+                : 'border-black/15 dark:border-white/20'
+            }`}
+          >
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs mb-4">
               <div>
                 <h2 className="text-base font-bold">
-                  {mosaicView === '365d' ? '365-Day Monolith Mosaic' : '28-Day Focus Density'}
+                  {mosaicView === '365d' ? '365-Day Study Consistency' : '28-Day Study Density'}
                 </h2>
                 <p className="text-xs text-black/65 dark:text-white/70 mt-0.5">
                   {inspectedMosaicDay
-                    ? `${inspectedMosaicDay.label}: ${formatDurationMinutes(inspectedMosaicDay.minutes)}${inspectedMosaicDay.shielded ? ' · Shielded' : ''}`
+                    ? `${inspectedMosaicDay.label}: ${formatDurationMinutes(inspectedMosaicDay.minutes)}`
                     : `Daily goal: ${formatDurationMinutes(settings.dailyGoalMinutes)} · Streak ${deepMetrics.currentStreak}d`}
                 </p>
               </div>
@@ -3049,9 +2406,7 @@ export function AnalyticsPage({
                   const ratio = Math.min(1, day.minutes / Math.max(30, settings.dailyGoalMinutes));
                   const opacity =
                     day.minutes === 0
-                      ? day.shielded
-                        ? 0.25
-                        : 0.04
+                      ? 0.05
                       : ratio < 0.35
                         ? 0.35
                         : ratio < 0.7
@@ -3063,16 +2418,14 @@ export function AnalyticsPage({
                       key={day.key}
                       onMouseEnter={() => setInspectedMosaicDay(day)}
                       onClick={() => setInspectedMosaicDay(day)}
-                      title={`${day.label}: ${formatDurationMinutes(day.minutes)} focused${day.shielded ? ' · Shielded' : ''}`}
-                      className={`aspect-square rounded-[4px] cursor-pointer transition-transform hover:scale-110 ${
-                        day.shielded
-                          ? 'border-2 border-black dark:border-white'
-                          : 'border border-black/25 dark:border-white/25'
-                      }`}
+                      title={`${day.label}: ${formatDurationMinutes(day.minutes)} studied`}
+                      className="aspect-square rounded-[4px] border border-black/25 dark:border-white/25 cursor-pointer transition-transform hover:scale-110"
                       style={{
                         backgroundColor: isDark
                           ? `rgba(255,255,255,${opacity})`
-                          : `rgba(0,0,0,${opacity})`,
+                          : isEink
+                            ? `rgba(23,22,20,${opacity})`
+                            : `rgba(0,0,0,${opacity})`,
                       }}
                     />
                   );
@@ -3081,17 +2434,15 @@ export function AnalyticsPage({
             ) : (
               <div className="overflow-x-auto no-scrollbar pb-1">
                 <div
-                  className="grid grid-flow-col grid-rows-7 gap-[3px] min-w-[560px]"
+                  className="grid grid-flow-col grid-rows-7 gap-[3px] min-w-[540px]"
                   role="grid"
-                  aria-label="365-day focus mosaic"
+                  aria-label="365-day study consistency mosaic"
                 >
                   {deepMetrics.mosaic365Days.map((day) => {
                     const ratio = Math.min(1, day.minutes / Math.max(30, settings.dailyGoalMinutes));
                     const opacity =
                       day.minutes === 0
-                        ? day.shielded
-                          ? 0.26
-                          : 0.05
+                        ? 0.06
                         : ratio < 0.35
                           ? 0.35
                           : ratio < 0.7
@@ -3103,16 +2454,14 @@ export function AnalyticsPage({
                         key={day.key}
                         onMouseEnter={() => setInspectedMosaicDay(day)}
                         onClick={() => setInspectedMosaicDay(day)}
-                        title={`${day.label}: ${formatDurationMinutes(day.minutes)} focused`}
-                        className={`w-[9px] h-[9px] rounded-[2px] cursor-pointer ${
-                          day.shielded
-                            ? 'ring-1 ring-black dark:ring-white'
-                            : 'border border-black/15 dark:border-white/15'
-                        }`}
+                        title={`${day.label}: ${formatDurationMinutes(day.minutes)} studied`}
+                        className="w-[9px] h-[9px] rounded-[2px] border border-black/15 dark:border-white/15 cursor-pointer"
                         style={{
                           backgroundColor: isDark
                             ? `rgba(255,255,255,${opacity})`
-                            : `rgba(0,0,0,${opacity})`,
+                            : isEink
+                              ? `rgba(23,22,20,${opacity})`
+                              : `rgba(0,0,0,${opacity})`,
                         }}
                       />
                     );
@@ -3124,14 +2473,16 @@ export function AnalyticsPage({
             <div className="mt-4 pt-3 border-t border-black/10 dark:border-white/15 flex items-center justify-between text-[11px] font-mono-tabular text-black/70 dark:text-white/75">
               <span>Less</span>
               <div className="flex items-center gap-1.5">
-                {[0.05, 0.35, 0.68, 1].map((op) => (
+                {[0.06, 0.35, 0.68, 1].map((op) => (
                   <span
                     key={op}
                     className="w-3 h-3 rounded-[2px] border border-black/30 dark:border-white/30"
                     style={{
                       backgroundColor: isDark
                         ? `rgba(255,255,255,${op})`
-                        : `rgba(0,0,0,${op})`,
+                        : isEink
+                          ? `rgba(23,22,20,${op})`
+                          : `rgba(0,0,0,${op})`,
                     }}
                   />
                 ))}
@@ -3139,10 +2490,116 @@ export function AnalyticsPage({
               <span>More</span>
             </div>
           </div>
+
+          {/* Time-of-Day & Mode Split */}
+          <div
+            className={`min-w-0 rounded-2xl border p-5 sm:p-6 flex flex-col justify-between gap-5 ${
+              isEink
+                ? 'border-[#171614]/22 bg-[#EAE5D8]'
+                : 'border-black/15 dark:border-white/20'
+            }`}
+          >
+            <div>
+              <h2 className="text-base font-bold">Time-of-Day &amp; Mode Split</h2>
+              <p className="text-xs text-black/65 dark:text-white/70 mt-0.5">
+                When your studied hours concentrate across the day.
+              </p>
+
+              <div className="mt-4 space-y-3.5">
+                {deepMetrics.timeBlocks.map((block) => {
+                  const pct =
+                    deepMetrics.focusMinutes > 0
+                      ? Math.round((block.minutes / deepMetrics.focusMinutes) * 100)
+                      : 0;
+                  return (
+                    <div key={block.label}>
+                      <div className="flex items-center justify-between text-xs mb-1">
+                        <span className="font-semibold">{block.label}</span>
+                        <span className="font-mono-tabular font-bold">
+                          {formatDurationMinutes(block.minutes)} ({pct}%)
+                        </span>
+                      </div>
+                      <div className="h-3.5 w-full rounded-lg border border-black/30 dark:border-white/30 p-0.5 overflow-hidden bg-white dark:bg-black">
+                        <motion.div
+                          className="h-full bg-black dark:bg-white rounded-[3px]"
+                          initial={{ width: 0 }}
+                          animate={{ width: `${pct}%` }}
+                          transition={{ duration: 0.55, ease: [0.22, 1, 0.36, 1] }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="pt-4 border-t border-black/10 dark:border-white/15 grid grid-cols-2 gap-4">
+              <div>
+                <div className="flex items-center justify-between text-xs mb-1">
+                  <span className="font-bold">Countdown</span>
+                  <span className="font-mono-tabular font-semibold">
+                    {formatDurationMinutes(deepMetrics.countdownFocusMin)}
+                  </span>
+                </div>
+                <div className="h-3 w-full rounded-lg border border-black/30 dark:border-white/30 p-0.5 overflow-hidden">
+                  <motion.div
+                    className="h-full bg-black dark:bg-white rounded-[3px]"
+                    initial={{ width: 0 }}
+                    animate={{
+                      width: `${
+                        deepMetrics.focusMinutes > 0
+                          ? Math.round(
+                              (deepMetrics.countdownFocusMin / deepMetrics.focusMinutes) * 100,
+                            )
+                          : 0
+                      }%`,
+                    }}
+                    transition={{ duration: 0.6, ease: [0.22, 1, 0.36, 1] }}
+                  />
+                </div>
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between text-xs mb-1">
+                  <span className="font-bold">Count Up</span>
+                  <span className="font-mono-tabular font-semibold">
+                    {formatDurationMinutes(deepMetrics.countupFocusMin)}
+                  </span>
+                </div>
+                <div className="h-3 w-full rounded-lg border border-black/30 dark:border-white/30 p-0.5 overflow-hidden">
+                  <motion.div
+                    className="h-full rounded-[3px] border border-black dark:border-white"
+                    initial={{ width: 0 }}
+                    animate={{
+                      width: `${
+                        deepMetrics.focusMinutes > 0
+                          ? Math.round(
+                              (deepMetrics.countupFocusMin / deepMetrics.focusMinutes) * 100,
+                            )
+                          : 0
+                      }%`,
+                    }}
+                    transition={{ duration: 0.6, ease: [0.22, 1, 0.36, 1] }}
+                    style={{
+                      backgroundImage: isDark
+                        ? 'repeating-linear-gradient(-45deg, #ffffff, #ffffff 2px, transparent 2px, transparent 5px)'
+                        : 'repeating-linear-gradient(-45deg, #171614, #171614 2px, transparent 2px, transparent 5px)',
+                    }}
+                  />
+                </div>
+              </div>
+            </div>
+          </div>
         </section>
 
-        {/* 6. Filterable Session Ledger */}
-        <section className="rounded-2xl border border-black/15 dark:border-white/20 p-5 sm:p-6">
+        {/* 3. Streamlined Session Logs */}
+        <section
+          className={`rounded-2xl border p-5 sm:p-6 ${
+            isEink
+              ? 'border-[#171614]/22 bg-[#EAE5D8]'
+              : 'border-black/15 dark:border-white/20'
+          }`}
+        >
           <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
             <div>
               <h2 className="text-base font-bold">
@@ -3202,7 +2659,7 @@ export function AnalyticsPage({
               <div className="text-sm font-bold">No session logs recorded yet</div>
               <p className="text-xs text-black/70 dark:text-white/75 max-w-md">
                 {sessions.length === 0
-                  ? 'Your analytics ledger is empty. Complete a Countdown or Count Up session on the clock to log it here.'
+                  ? 'Complete a focus session or add studied time to log it here.'
                   : 'No logged sessions match the selected filter in this period.'}
               </p>
               <button
@@ -3215,15 +2672,15 @@ export function AnalyticsPage({
             </div>
           ) : (
             <>
-              {/* Compact Mobile Stacked Ledger (zero horizontal scrolling) */}
+              {/* Clean Mobile Stacked Ledger */}
               <div className="md:hidden divide-y divide-black/15 dark:divide-white/20">
                 {(showAllLedger ? filteredLedger : filteredLedger.slice(0, 40)).map((s) => {
                   const dt = new Date(s.completedAt);
                   const isManual = s.source === 'manual';
                   return (
-                    <div key={s.id} className="py-3 space-y-1.5 text-xs">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="inline-flex flex-wrap items-center gap-2 font-bold">
+                    <div key={s.id} className="py-3 flex items-center justify-between gap-3 text-xs">
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="flex flex-wrap items-center gap-1.5 font-bold">
                           <span
                             className={`inline-block w-2.5 h-2.5 rounded-[2px] ${
                               s.type === 'focus'
@@ -3232,56 +2689,21 @@ export function AnalyticsPage({
                             }`}
                           />
                           <span>{s.type === 'focus' ? 'Focus' : 'Break'}</span>
-                          <span className="opacity-45">·</span>
-                          <span className="font-semibold text-black/80 dark:text-white/85">
+                          <span className="opacity-40">·</span>
+                          <span className="font-semibold opacity-80">
                             {isManual
-                              ? 'Added Studied'
+                              ? 'Added'
                               : s.mode === 'countdown'
                                 ? 'Countdown'
                                 : 'Count Up'}
                           </span>
                           {s.anchor && (
-                            <span className="text-[11px] text-black/65 dark:text-white/70 truncate max-w-[140px]">
+                            <span className="text-[11px] opacity-65 truncate max-w-[140px]">
                               · {s.anchor}
                             </span>
                           )}
-                          {isManual && (
-                            <span className="text-[10px] font-bold uppercase opacity-70">
-                              (Added)
-                            </span>
-                          )}
-                        </span>
-                        <div className="flex items-center gap-2 shrink-0">
-                          <span className="font-mono-tabular font-bold">
-                            {formatDurationMinutes(s.durationSeconds / 60)}
-                          </span>
-                          {onDeleteSession && (
-                            <button
-                              type="button"
-                              aria-label="Delete session entry"
-                              onClick={() => onDeleteSession(s.id)}
-                              className="p-1 rounded border border-black/30 dark:border-white/30 hover:bg-black hover:text-white dark:hover:bg-white dark:hover:text-black transition-colors cursor-pointer"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          )}
                         </div>
-                      </div>
-
-                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-black/75 dark:text-white/80">
-                        <div className="flex items-center gap-3">
-                          <span className="font-mono-tabular">
-                            Urges: {typeof s.distractions === 'number' ? s.distractions : '—'}
-                          </span>
-                          {s.presenceChecks &&
-                            s.presenceChecks.confirmed + s.presenceChecks.missed > 0 && (
-                              <span className="font-mono-tabular">
-                                Present: {s.presenceChecks.confirmed}/
-                                {s.presenceChecks.confirmed + s.presenceChecks.missed}
-                              </span>
-                            )}
-                        </div>
-                        <span className="font-mono-tabular">
+                        <div className="text-[11px] font-mono-tabular opacity-70">
                           {dt.toLocaleDateString(undefined, {
                             month: 'short',
                             day: 'numeric',
@@ -3290,22 +2712,36 @@ export function AnalyticsPage({
                             hour: '2-digit',
                             minute: '2-digit',
                           })}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className="font-mono-tabular font-extrabold text-sm">
+                          {formatDurationMinutes(s.durationSeconds / 60)}
                         </span>
+                        {onDeleteSession && (
+                          <button
+                            type="button"
+                            aria-label="Delete session entry"
+                            onClick={() => onDeleteSession(s.id)}
+                            className="p-1.5 rounded-lg border border-black/25 dark:border-white/30 hover:bg-black hover:text-white dark:hover:bg-white dark:hover:text-black transition-colors cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
                       </div>
                     </div>
                   );
                 })}
               </div>
 
-              {/* Full Desktop Table (fits without horizontal scroll on md+) */}
+              {/* Clean Desktop Table */}
               <div className="hidden md:block">
                 <table className="w-full text-left border-collapse text-xs">
                   <thead>
                     <tr className="border-b-2 border-black dark:border-white text-black dark:text-white">
                       <th className="py-2.5 pr-4 font-bold">Type</th>
-                      <th className="py-2.5 pr-4 font-bold">Mode</th>
-                      <th className="py-2.5 pr-4 font-bold">Urges</th>
-                      <th className="py-2.5 pr-4 font-bold">Presence</th>
+                      <th className="py-2.5 pr-4 font-bold">Mode &amp; Note</th>
                       <th className="py-2.5 pr-4 font-bold">Completed</th>
                       <th className="py-2.5 text-right font-bold">Duration</th>
                       {onDeleteSession && <th className="py-2.5 pl-3 text-right font-bold" />}
@@ -3315,9 +2751,6 @@ export function AnalyticsPage({
                     {(showAllLedger ? filteredLedger : filteredLedger.slice(0, 40)).map((s) => {
                       const dt = new Date(s.completedAt);
                       const isManual = s.source === 'manual';
-                      const checkTotal = s.presenceChecks
-                        ? s.presenceChecks.confirmed + s.presenceChecks.missed
-                        : 0;
                       return (
                         <tr
                           key={s.id}
@@ -3333,11 +2766,6 @@ export function AnalyticsPage({
                                 }`}
                               />
                               <span>{s.type === 'focus' ? 'Focus' : 'Break'}</span>
-                              {isManual && (
-                                <span className="text-[10px] font-bold uppercase opacity-70">
-                                  (Added)
-                                </span>
-                              )}
                             </span>
                           </td>
                           <td className="py-2.5 pr-4 text-black/80 dark:text-white/85 whitespace-nowrap">
@@ -3352,14 +2780,6 @@ export function AnalyticsPage({
                               </span>
                             ) : null}
                           </td>
-                          <td className="py-2.5 pr-4 font-mono-tabular text-black/80 dark:text-white/80">
-                            {typeof s.distractions === 'number' ? s.distractions : '—'}
-                          </td>
-                          <td className="py-2.5 pr-4 font-mono-tabular text-black/80 dark:text-white/80 whitespace-nowrap">
-                            {checkTotal > 0 && s.presenceChecks
-                              ? `${s.presenceChecks.confirmed}/${checkTotal}`
-                              : '—'}
-                          </td>
                           <td className="py-2.5 pr-4 font-mono-tabular text-black/80 dark:text-white/80 whitespace-nowrap">
                             {dt.toLocaleDateString(undefined, {
                               month: 'short',
@@ -3370,7 +2790,7 @@ export function AnalyticsPage({
                               minute: '2-digit',
                             })}
                           </td>
-                          <td className="py-2.5 text-right font-mono-tabular font-bold whitespace-nowrap">
+                          <td className="py-2.5 text-right font-mono-tabular font-extrabold text-sm whitespace-nowrap">
                             {formatDurationMinutes(s.durationSeconds / 60)}
                           </td>
                           {onDeleteSession && (

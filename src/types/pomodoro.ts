@@ -9,9 +9,32 @@ export type ClockFormat =
   | 'both'
   | 'analogue'
   | 'splitflap'
+  | 'flipcard'
   | 'chronograph'
   | 'eclipse'
   | 'orbital';
+
+export type FlipSkin =
+  | 'obsidian'
+  | 'monolith'
+  | 'braun'
+  | 'amber'
+  | 'phosphor'
+  | 'cobalt'
+  | 'crimson'
+  | 'matcha'
+  | 'terracotta'
+  | 'indigo'
+  | 'sakura'
+  | 'nordic';
+
+export type ClockFontStyle =
+  | 'classic'
+  | 'rounded'
+  | 'geometric'
+  | 'condensed'
+  | 'editorial'
+  | 'mono';
 
 export type SoundProfile = 'bell' | 'pulse' | 'double';
 
@@ -74,6 +97,8 @@ export interface PomodoroSettings {
   notificationsEnabled: boolean;
   wakeLockEnabled: boolean;
   sweepMode: SweepMode;
+  flipSkin: FlipSkin;
+  clockFont: ClockFontStyle;
   bubblesEnabled: boolean;
   zenFadeEnabled: boolean;
   showDialCaption: boolean;
@@ -179,6 +204,8 @@ export const DEFAULT_SETTINGS: PomodoroSettings = {
   notificationsEnabled: false,
   wakeLockEnabled: true,
   sweepMode: 'smooth',
+  flipSkin: 'obsidian',
+  clockFont: 'classic',
   bubblesEnabled: true,
   zenFadeEnabled: true,
   showDialCaption: true,

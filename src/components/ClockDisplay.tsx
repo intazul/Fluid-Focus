@@ -1,10 +1,19 @@
 import { AnimatePresence, motion } from 'motion/react';
-import { useEffect, useRef, useState } from 'react';
-import { ClockFormat, PhaseType, ThemeMode, TimerMode } from '../types/pomodoro';
+import { memo, useEffect, useRef, useState } from 'react';
+import {
+  ClockFontStyle,
+  ClockFormat,
+  FlipSkin,
+  PhaseType,
+  ThemeMode,
+  TimerMode,
+} from '../types/pomodoro';
+import { FlipClockDisplay, getClockFontMeta } from './FlipClockDisplay';
 
 interface ClockDisplayProps {
   format: ClockFormat;
-  onChangeFormat?: (format: ClockFormat) => void;
+  flipSkin?: FlipSkin;
+  clockFont?: ClockFontStyle;
   mode: TimerMode;
   phase: PhaseType;
   theme: ThemeMode;
@@ -53,25 +62,35 @@ const PROGRESS_RING_R = 200;
 const ULTRADIAN_RING_R = 216;
 const HALO_RING_R = 234;
 
-const FORMAT_ORDER: ClockFormat[] = [
-  'digital',
-  'both',
-  'analogue',
-  'orbital',
-  'splitflap',
-  'chronograph',
-  'eclipse',
-];
+const MINIMAL_TICKS = Array.from({ length: 12 }, (_, i) => {
+  const rad = ((i * 30 - 90) * Math.PI) / 180;
+  const isMajor = i % 3 === 0;
+  const outerR = INNER_DIAL_R - 5;
+  const innerR = isMajor ? INNER_DIAL_R - 18 : INNER_DIAL_R - 12;
+  return {
+    i,
+    x1: CX + Math.cos(rad) * innerR,
+    y1: CY + Math.sin(rad) * innerR,
+    x2: CX + Math.cos(rad) * outerR,
+    y2: CY + Math.sin(rad) * outerR,
+    isMajor,
+  };
+});
 
-const FORMAT_LABELS: Record<ClockFormat, string> = {
-  digital: 'Digital',
-  both: 'Hybrid Wave',
-  analogue: 'Tourbillon',
-  orbital: 'Orbital',
-  splitflap: 'Split-Flap',
-  chronograph: 'Chronograph',
-  eclipse: 'Eclipse',
-};
+const VERNIER_TICKS = Array.from({ length: 60 }, (_, i) => {
+  const rad = ((i * 6 - 90) * Math.PI) / 180;
+  const isFive = i % 5 === 0;
+  const outerR = HALO_RING_R + (isFive ? 10 : 6);
+  const innerR = HALO_RING_R + 2;
+  return {
+    i,
+    x1: CX + Math.cos(rad) * innerR,
+    y1: CY + Math.sin(rad) * innerR,
+    x2: CX + Math.cos(rad) * outerR,
+    y2: CY + Math.sin(rad) * outerR,
+    isFive,
+  };
+});
 
 function formatDigits(totalSeconds: number): string {
   const safe = Math.max(0, Math.floor(totalSeconds));
@@ -96,14 +115,16 @@ function formatClockMinutes(totalMinutes: number): string {
 function RollingDigitText({
   digits,
   className,
+  fontFamily,
 }: {
   digits: string;
   className?: string;
+  fontFamily?: string;
 }) {
   return (
     <span
       className={`inline-flex items-center justify-center ${className ?? ''}`}
-      style={{ fontVariantNumeric: 'tabular-nums', fontFeatureSettings: '"tnum" 1' }}
+      style={{ fontFamily, fontVariantNumeric: 'tabular-nums', fontFeatureSettings: '"tnum" 1' }}
     >
       {digits.split('').map((ch, idx) => {
         if (ch === ':') {
@@ -144,10 +165,12 @@ function SplitFlapText({
   digits,
   isLongFormat,
   isDark,
+  fontFamily,
 }: {
   digits: string;
   isLongFormat: boolean;
   isDark: boolean;
+  fontFamily?: string;
 }) {
   const tileSize = isLongFormat
     ? 'w-[2.65rem] h-[4.1rem] sm:w-[4.1rem] sm:h-[6.2rem] md:w-[4.8rem] md:h-[7.2rem] text-[2.6rem] sm:text-[4rem] md:text-[4.8rem]'
@@ -156,7 +179,7 @@ function SplitFlapText({
   return (
     <div
       className="inline-flex items-center justify-center gap-1 sm:gap-2"
-      style={{ perspective: '900px', fontVariantNumeric: 'tabular-nums' }}
+      style={{ perspective: '900px', fontFamily, fontVariantNumeric: 'tabular-nums' }}
     >
       {digits.split('').map((ch, idx) => {
         if (ch === ':') {
@@ -293,6 +316,7 @@ interface ClockLayerProps {
   ink: string;
   invertedInk: string;
   digits: string;
+  clockFontFamily: string;
   isLongFormat: boolean;
   isRunning: boolean;
   fractionalSeconds: number;
@@ -324,6 +348,7 @@ function ClockFaceLayer({
   ink,
   invertedInk,
   digits,
+  clockFontFamily,
   isLongFormat,
   isRunning,
   fractionalSeconds,
@@ -477,7 +502,7 @@ function ClockFaceLayer({
           fill={ink}
           fontSize={isLongFormat ? 34 : 52}
           fontWeight="800"
-          fontFamily="var(--font-mono)"
+          fontFamily={clockFontFamily}
           style={{ fontVariantNumeric: 'tabular-nums', fontFeatureSettings: '"tnum" 1' }}
         >
           {digits}
@@ -570,7 +595,7 @@ function ClockFaceLayer({
           fill={clampedProgress > 0.25 && clampedProgress < 0.75 ? invertedInk : ink}
           fontSize={isLongFormat ? 34 : 52}
           fontWeight="800"
-          fontFamily="var(--font-mono)"
+          fontFamily={clockFontFamily}
           style={{ fontVariantNumeric: 'tabular-nums' }}
         >
           {digits}
@@ -781,7 +806,7 @@ function ClockFaceLayer({
           fill={ink}
           fontSize={isLongFormat ? 24 : 33}
           fontWeight="800"
-          fontFamily="var(--font-mono)"
+          fontFamily={clockFontFamily}
           style={{ fontVariantNumeric: 'tabular-nums' }}
         >
           {digits}
@@ -1053,7 +1078,7 @@ function ClockFaceLayer({
                     fillOpacity="0.82"
                     fontSize={fontSize}
                     fontWeight="700"
-                    fontFamily="var(--font-mono)"
+                    fontFamily={clockFontFamily}
                   >
                     :
                   </text>
@@ -1070,7 +1095,7 @@ function ClockFaceLayer({
                     fill={ink}
                     fontSize={fontSize}
                     fontWeight="700"
-                    fontFamily="var(--font-mono)"
+                    fontFamily={clockFontFamily}
                     style={{ fontVariantNumeric: 'tabular-nums', fontFeatureSettings: '"tnum" 1' }}
                     initial={{ opacity: 0, y: 10 }}
                     animate={{ opacity: 1, y: 0 }}
@@ -1126,9 +1151,10 @@ function ClockFaceLayer({
   );
 }
 
-export function ClockDisplay({
+export const ClockDisplay = memo(function ClockDisplay({
   format,
-  onChangeFormat,
+  flipSkin = 'obsidian',
+  clockFont = 'classic',
   mode,
   phase,
   theme,
@@ -1164,6 +1190,8 @@ export function ClockDisplay({
 }: ClockDisplayProps) {
   const digits = formatDigits(displaySeconds);
   const isLongFormat = digits.length > 5;
+  const clockFontMeta = getClockFontMeta(clockFont);
+  const clockFontFamily = clockFontMeta.family;
   const phaseLabel = getPhaseLabel(mode, phase, isIgnition, adaptiveLadderActive);
   const clampedProgress = Math.max(0, Math.min(1, progress));
   const clampedUltradian = Math.max(0, Math.min(1, ultradianProgress));
@@ -1208,11 +1236,8 @@ export function ClockDisplay({
   const [radialPulseScale, setRadialPulseScale] = useState(1);
   const [rippleKey, setRippleKey] = useState(0);
   const [tapPulseKey, setTapPulseKey] = useState(0);
-  const [swipeDir, setSwipeDir] = useState<1 | -1>(1);
   const [pixelShift, setPixelShift] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const lastMilestoneRef = useRef<number>(0);
-  const pointerStartRef = useRef<{ x: number; y: number } | null>(null);
-  const didSwipeRef = useRef(false);
 
   // Subtle OLED burn-in pixel shift while active in OLED mode
   useEffect(() => {
@@ -1230,31 +1255,7 @@ export function ClockDisplay({
     return () => window.clearInterval(id);
   }, [isOledDimmed, isRunning]);
 
-  const handleClockPointerDown = (e: React.PointerEvent) => {
-    pointerStartRef.current = { x: e.clientX, y: e.clientY };
-    didSwipeRef.current = false;
-  };
-
-  const handleClockPointerUp = (e: React.PointerEvent) => {
-    if (!pointerStartRef.current || !onChangeFormat) return;
-    const dx = e.clientX - pointerStartRef.current.x;
-    const dy = e.clientY - pointerStartRef.current.y;
-    pointerStartRef.current = null;
-    if (Math.abs(dx) >= 44 && Math.abs(dx) > Math.abs(dy) * 1.25) {
-      didSwipeRef.current = true;
-      const curIdx = FORMAT_ORDER.indexOf(format);
-      const step = dx < 0 ? 1 : -1;
-      setSwipeDir(step === 1 ? 1 : -1);
-      const nextIdx = (curIdx + step + FORMAT_ORDER.length) % FORMAT_ORDER.length;
-      onChangeFormat(FORMAT_ORDER[nextIdx]);
-    }
-  };
-
   const handleClockClick = () => {
-    if (didSwipeRef.current) {
-      didSwipeRef.current = false;
-      return;
-    }
     setTapPulseKey((k) => k + 1);
     onToggleRun();
   };
@@ -1437,49 +1438,37 @@ export function ClockDisplay({
 
   const isEclipseActive = eclipseModeEnabled && phase === 'focus' && clampedProgress >= 0.5;
 
-  const renderFormatSwitcherDots = () => {
-    if (!onChangeFormat) return null;
+  // Stacked Retro Flip Clock Mode ('flipcard')
+  if (format === 'flipcard') {
     return (
       <div
-        className={`mt-2.5 flex flex-col items-center gap-1 transition-opacity duration-500 ${
-          isOledDimmed ? 'opacity-0 pointer-events-none' : 'opacity-100'
-        }`}
-        aria-label="Swipe clock or tap to switch dial format"
+        className="flex flex-col items-center justify-center select-none text-black dark:text-white"
+        style={{
+          transform: `translate3d(${pixelShift.x}px, ${pixelShift.y}px, 0)`,
+          transition: 'transform 1.2s ease-out',
+        }}
       >
-        <div className="flex items-center justify-center gap-1.5">
-          {FORMAT_ORDER.map((id) => {
-            const active = format === id;
-            return (
-              <button
-                key={id}
-                type="button"
-                onClick={() => {
-                  const curIdx = FORMAT_ORDER.indexOf(format);
-                  const nextIdx = FORMAT_ORDER.indexOf(id);
-                  setSwipeDir(nextIdx >= curIdx ? 1 : -1);
-                  onChangeFormat(id);
-                }}
-                aria-label={`${FORMAT_LABELS[id]} clock view`}
-                title={`${FORMAT_LABELS[id]} dial (swipe left/right)`}
-                className={`h-6 px-1.5 inline-flex items-center rounded-full cursor-pointer transition-opacity ${
-                  active ? 'opacity-100' : 'opacity-30 hover:opacity-75'
-                }`}
-              >
-                <span
-                  className={`rounded-full bg-black dark:bg-white transition-all duration-200 ${
-                    active ? 'w-4 h-1.5' : 'w-1.5 h-1.5'
-                  }`}
-                />
-              </button>
-            );
-          })}
-        </div>
-        <span className="text-[10px] font-semibold tracking-wider uppercase text-black/45 dark:text-white/50">
-          {FORMAT_LABELS[format]}
-        </span>
+        <FlipClockDisplay
+          displaySeconds={displaySeconds}
+          theme={theme}
+          skin={flipSkin}
+          clockFont={clockFont}
+          mode={mode}
+          phase={phase}
+          isRunning={isRunning}
+          isIgnition={isIgnition}
+          adaptiveLadderActive={adaptiveLadderActive}
+          showDialCaption={showDialCaption}
+          progress={progress}
+          completedRounds={completedRounds}
+          longBreakInterval={longBreakInterval}
+          earnedBreakMinutes={earnedBreakMinutes}
+          graceSecondsRemaining={graceSecondsRemaining}
+          onToggleRun={handleClockClick}
+        />
       </div>
     );
-  };
+  }
 
   // Digital & Split-Flap Unboxed Horology Modes
   if (format === 'digital' || format === 'splitflap') {
@@ -1488,123 +1477,113 @@ export function ClockDisplay({
 
     return (
       <div
-        className="flex flex-col items-center justify-center select-none text-black dark:text-white touch-pan-y"
+        className="flex flex-col items-center justify-center select-none text-black dark:text-white"
         style={{
           transform: `translate3d(${pixelShift.x}px, ${pixelShift.y}px, 0)`,
           transition: 'transform 1.2s ease-out',
         }}
-        onPointerDown={handleClockPointerDown}
-        onPointerUp={handleClockPointerUp}
-        onPointerCancel={() => {
-          pointerStartRef.current = null;
-        }}
       >
         <div className="relative flex items-center justify-center">
-          <AnimatePresence mode="popLayout" initial={false}>
-            <motion.button
-              key={`dial-${format}`}
-              type="button"
-              onClick={handleClockClick}
-              initial={{ opacity: 0, x: swipeDir * 24, scale: 0.965 }}
-              animate={{ opacity: 1, x: 0, scale: 1 }}
-              exit={{ opacity: 0, x: -swipeDir * 24, scale: 0.965 }}
-              whileHover={{ scale: 1.015 }}
-              whileTap={{ scale: 0.978 }}
-              transition={{ type: 'spring', stiffness: 340, damping: 30, mass: 0.8 }}
-              aria-label={isRunning ? 'Pause timer' : 'Start timer'}
-              className="group relative flex flex-col items-center justify-center select-none cursor-pointer px-4 py-4 sm:px-8 sm:py-6 text-black dark:text-white transition-colors duration-300 focus-visible:outline-2 focus-visible:outline-offset-8 focus-visible:outline-black dark:focus-visible:outline-white"
-            >
-              {showDialCaption && (
-                <div className="mb-3 sm:mb-4 flex items-center gap-3 text-[11px] sm:text-xs font-bold tracking-[0.26em] uppercase text-black/80 dark:text-white/85">
-                  <span aria-hidden="true" className="h-px w-6 sm:w-8 bg-current opacity-35" />
-                  {isRunning && (
-                    <motion.span
-                      aria-hidden="true"
-                      animate={{ scale: [1, 1.45, 1], opacity: [0.95, 0.35, 0.95] }}
-                      transition={{ duration: 1.6, repeat: Infinity, ease: 'easeInOut' }}
-                      className="w-1.5 h-1.5 rounded-full bg-black dark:bg-white shrink-0"
-                    />
-                  )}
-                  <span>{phaseLabel}</span>
-                  <span aria-hidden="true" className="h-px w-6 sm:w-8 bg-current opacity-35" />
-                </div>
-              )}
+          <motion.button
+            key={`dial-${format}`}
+            type="button"
+            onClick={handleClockClick}
+            whileHover={{ scale: 1.015 }}
+            whileTap={{ scale: 0.978 }}
+            transition={{ type: 'spring', stiffness: 340, damping: 30, mass: 0.8 }}
+            aria-label={isRunning ? 'Pause timer' : 'Start timer'}
+            className="group relative flex flex-col items-center justify-center select-none cursor-pointer px-4 py-4 sm:px-8 sm:py-6 text-black dark:text-white transition-colors duration-300 focus-visible:outline-2 focus-visible:outline-offset-8 focus-visible:outline-black dark:focus-visible:outline-white"
+          >
+            {showDialCaption && (
+              <div className="mb-3 sm:mb-4 flex items-center gap-3 text-[11px] sm:text-xs font-bold tracking-[0.26em] uppercase text-black/80 dark:text-white/85">
+                <span aria-hidden="true" className="h-px w-6 sm:w-8 bg-current opacity-35" />
+                {isRunning && (
+                  <motion.span
+                    aria-hidden="true"
+                    animate={{ scale: [1, 1.45, 1], opacity: [0.95, 0.35, 0.95] }}
+                    transition={{ duration: 1.6, repeat: Infinity, ease: 'easeInOut' }}
+                    className="w-1.5 h-1.5 rounded-full bg-black dark:bg-white shrink-0"
+                  />
+                )}
+                <span>{phaseLabel}</span>
+                <span aria-hidden="true" className="h-px w-6 sm:w-8 bg-current opacity-35" />
+              </div>
+            )}
 
-              {format === 'splitflap' ? (
-                <SplitFlapText
-                  digits={digits}
-                  isLongFormat={isLongFormat}
-                  isDark={theme === 'dark'}
-                />
-              ) : (
-                <div
-                  className={`font-mono-tabular font-bold tracking-[-0.02em] leading-[0.94] ${
-                    isLongFormat
-                      ? 'text-[4.25rem] sm:text-[6.75rem] md:text-[8.5rem]'
-                      : 'text-[5.5rem] sm:text-[9.25rem] md:text-[11.25rem]'
-                  }`}
-                  aria-live="off"
-                >
-                  <RollingDigitText digits={digits} />
-                </div>
-              )}
-
-              {/* Precision Horology Vernier Progress Rail */}
+            {format === 'splitflap' ? (
+              <SplitFlapText
+                digits={digits}
+                isLongFormat={isLongFormat}
+                isDark={theme === 'dark'}
+                fontFamily={clockFontFamily}
+              />
+            ) : (
               <div
-                aria-hidden="true"
-                className="relative mt-5 sm:mt-7 w-[min(300px,78vw)] sm:w-[400px] md:w-[460px] flex flex-col gap-1.5"
+                className={`font-mono-tabular font-bold tracking-[-0.02em] leading-[0.94] ${
+                  isLongFormat
+                    ? 'text-[4.25rem] sm:text-[6.75rem] md:text-[8.5rem]'
+                    : 'text-[5.5rem] sm:text-[9.25rem] md:text-[11.25rem]'
+                }`}
+                aria-live="off"
               >
-                <div className="relative w-full flex items-center">
-                  <span className="h-2.5 w-[1.5px] bg-black/45 dark:bg-white/50 shrink-0" />
-                  <div className="relative flex-1 h-[2.5px] bg-black/15 dark:bg-white/20 rounded-full">
-                    <div
-                      className="absolute inset-y-0 left-0 bg-black dark:bg-white rounded-full transition-[width] duration-200 ease-out"
-                      style={{ width: `${clampedProgress * 100}%` }}
-                    />
-                    <span
-                      className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-2.5 h-2.5 rotate-45 bg-black dark:bg-white ring-2 ring-white dark:ring-black transition-[left] duration-200 ease-out"
-                      style={{ left: `${clampedProgress * 100}%` }}
-                    />
-                  </div>
-                  <span className="h-2.5 w-[1.5px] bg-black/45 dark:bg-white/50 shrink-0" />
-                </div>
-                <div className="flex justify-between px-0.5 opacity-35">
-                  {Array.from({ length: 11 }, (_, idx) => (
-                    <span
-                      key={idx}
-                      className={`w-px ${idx % 5 === 0 ? 'h-1.5 bg-black dark:bg-white' : 'h-1 bg-black/70 dark:bg-white/70'}`}
-                    />
-                  ))}
-                </div>
+                <RollingDigitText digits={digits} fontFamily={clockFontFamily} />
               </div>
+            )}
 
-              {showDialCaption && (
-                <div className="mt-3.5 flex items-center gap-2 text-xs sm:text-sm font-semibold tracking-wide text-black/85 dark:text-white/90">
-                  <span>{subCaption}</span>
-                  <span aria-hidden="true">·</span>
-                  <span className="font-mono-tabular font-bold">{percentageText}</span>
+            {/* Precision Horology Vernier Progress Rail */}
+            <div
+              aria-hidden="true"
+              className="relative mt-5 sm:mt-7 w-[min(300px,78vw)] sm:w-[400px] md:w-[460px] flex flex-col gap-1.5"
+            >
+              <div className="relative w-full flex items-center">
+                <span className="h-2.5 w-[1.5px] bg-black/45 dark:bg-white/50 shrink-0" />
+                <div className="relative flex-1 h-[2.5px] bg-black/15 dark:bg-white/20 rounded-full">
+                  <div
+                    className="absolute inset-y-0 left-0 bg-black dark:bg-white rounded-full transition-[width] duration-200 ease-out"
+                    style={{ width: `${clampedProgress * 100}%` }}
+                  />
+                  <span
+                    className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-2.5 h-2.5 rotate-45 bg-black dark:bg-white ring-2 ring-white dark:ring-black transition-[left] duration-200 ease-out"
+                    style={{ left: `${clampedProgress * 100}%` }}
+                  />
                 </div>
-              )}
-
-              <div aria-hidden="true" className="mt-3 flex items-center gap-2">
-                {Array.from({ length: dotCount }, (_, idx) => {
-                  const filled = idx < activeRound;
-                  return (
-                    <span
-                      key={idx}
-                      className={`rounded-full border border-black dark:border-white transition-all ${
-                        filled
-                          ? 'w-2 h-2 bg-black dark:bg-white'
-                          : 'w-1.5 h-1.5 bg-transparent opacity-45'
-                      }`}
-                    />
-                  );
-                })}
+                <span className="h-2.5 w-[1.5px] bg-black/45 dark:bg-white/50 shrink-0" />
               </div>
-            </motion.button>
-          </AnimatePresence>
+              <div className="flex justify-between px-0.5 opacity-35">
+                {Array.from({ length: 11 }, (_, idx) => (
+                  <span
+                    key={idx}
+                    className={`w-px ${idx % 5 === 0 ? 'h-1.5 bg-black dark:bg-white' : 'h-1 bg-black/70 dark:bg-white/70'}`}
+                  />
+                ))}
+              </div>
+            </div>
+
+            {showDialCaption && (
+              <div className="mt-3.5 flex items-center gap-2 text-xs sm:text-sm font-semibold tracking-wide text-black/85 dark:text-white/90">
+                <span>{subCaption}</span>
+                <span aria-hidden="true">·</span>
+                <span className="font-mono-tabular font-bold">{percentageText}</span>
+              </div>
+            )}
+
+            <div aria-hidden="true" className="mt-3 flex items-center gap-2">
+              {Array.from({ length: dotCount }, (_, idx) => {
+                const filled = idx < activeRound;
+                return (
+                  <span
+                    key={idx}
+                    className={`rounded-full border border-black dark:border-white transition-all ${
+                      filled
+                        ? 'w-2 h-2 bg-black dark:bg-white'
+                        : 'w-1.5 h-1.5 bg-transparent opacity-45'
+                    }`}
+                  />
+                );
+              })}
+            </div>
+          </motion.button>
         </div>
-        {renderFormatSwitcherDots()}
       </div>
     );
   }
@@ -1613,15 +1592,15 @@ export function ClockDisplay({
   const themeIsDark = theme === 'dark';
   const themeIsEink = theme === 'eink';
   const effectiveDark = isEclipseActive ? !themeIsDark : themeIsDark;
-  const lightInk = themeIsEink ? '#161614' : '#000000';
-  const lightCanvas = themeIsEink ? '#f2efe8' : '#ffffff';
+  const lightInk = themeIsEink ? '#171614' : '#000000';
+  const lightCanvas = themeIsEink ? '#f2efe6' : '#ffffff';
 
   const primaryInk = effectiveDark ? '#ffffff' : lightInk;
   const invertedInk = effectiveDark ? '#000000' : lightCanvas;
   const canvasFill = effectiveDark ? '#000000' : lightCanvas;
   const outerRingInk = themeIsDark ? '#ffffff' : lightInk;
-  const backWaveFill = effectiveDark ? 'rgba(255, 255, 255, 0.2)' : 'rgba(0, 0, 0, 0.14)';
-  const meniscusStroke = effectiveDark ? 'rgba(0, 0, 0, 0.65)' : 'rgba(255, 255, 255, 0.75)';
+  const backWaveFill = effectiveDark ? 'rgba(255, 255, 255, 0.2)' : 'rgba(23, 22, 20, 0.14)';
+  const meniscusStroke = effectiveDark ? 'rgba(0, 0, 0, 0.65)' : 'rgba(242, 239, 230, 0.85)';
 
   const secondAngle = ((fractionalSeconds % 60) / 60) * 360;
   const minuteAngle = ((fractionalSeconds % 3600) / 3600) * 360;
@@ -1637,68 +1616,29 @@ export function ClockDisplay({
   const ultradianCircumference = 2 * Math.PI * ULTRADIAN_RING_R;
   const ultradianDashoffset = ultradianCircumference * (1 - clampedUltradian);
 
-  const minimalTicks = Array.from({ length: 12 }, (_, i) => {
-    const rad = ((i * 30 - 90) * Math.PI) / 180;
-    const isMajor = i % 3 === 0;
-    const outerR = INNER_DIAL_R - 5;
-    const innerR = isMajor ? INNER_DIAL_R - 18 : INNER_DIAL_R - 12;
-    return {
-      i,
-      x1: CX + Math.cos(rad) * innerR,
-      y1: CY + Math.sin(rad) * innerR,
-      x2: CX + Math.cos(rad) * outerR,
-      y2: CY + Math.sin(rad) * outerR,
-      isMajor,
-    };
-  });
-
-  const vernierTicks = Array.from({ length: 60 }, (_, i) => {
-    const rad = ((i * 6 - 90) * Math.PI) / 180;
-    const isFive = i % 5 === 0;
-    const outerR = HALO_RING_R + (isFive ? 10 : 6);
-    const innerR = HALO_RING_R + 2;
-    return {
-      i,
-      x1: CX + Math.cos(rad) * innerR,
-      y1: CY + Math.sin(rad) * innerR,
-      x2: CX + Math.cos(rad) * outerR,
-      y2: CY + Math.sin(rad) * outerR,
-      isFive,
-    };
-  });
-
   const urgeNotchCount = Math.min(12, Math.max(0, distractions));
   const activeSecondTick = Math.floor(((fractionalSeconds % 60) + 60) % 60);
   const hasFluidWave = format === 'both' || format === 'analogue';
 
   return (
     <div
-      className="flex flex-col items-center justify-center select-none text-black dark:text-white touch-pan-y"
+      className="flex flex-col items-center justify-center select-none text-black dark:text-white"
       style={{
         transform: `translate3d(${pixelShift.x}px, ${pixelShift.y}px, 0)`,
         transition: 'transform 1.2s ease-out',
       }}
-      onPointerDown={handleClockPointerDown}
-      onPointerUp={handleClockPointerUp}
-      onPointerCancel={() => {
-        pointerStartRef.current = null;
-      }}
     >
       <div className="relative flex items-center justify-center">
-        <AnimatePresence mode="popLayout" initial={false}>
-            <motion.button
-              key={`dial-${format}`}
-              type="button"
-              onClick={handleClockClick}
-              initial={{ opacity: 0, x: swipeDir * 24, scale: 0.965 }}
-              animate={{ opacity: 1, x: 0, scale: 1 }}
-              exit={{ opacity: 0, x: -swipeDir * 24, scale: 0.965 }}
-              whileHover={{ scale: 1.018 }}
-              whileTap={{ scale: 0.978 }}
-              transition={{ type: 'spring', stiffness: 340, damping: 30, mass: 0.8 }}
-              aria-label={isRunning ? 'Pause timer' : 'Start timer'}
-              className="relative w-[min(312px,49dvh)] h-[min(312px,49dvh)] sm:w-[min(425px,59dvh)] sm:h-[min(425px,59dvh)] md:w-[min(485px,63dvh)] md:h-[min(485px,63dvh)] flex items-center justify-center rounded-full cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-black dark:focus-visible:outline-white"
-            >
+          <motion.button
+            key={`dial-${format}`}
+            type="button"
+            onClick={handleClockClick}
+            whileHover={{ scale: 1.015 }}
+            whileTap={{ scale: 0.976 }}
+            transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+            aria-label={isRunning ? 'Pause timer' : 'Start timer'}
+            className="relative w-[min(312px,49dvh)] h-[min(312px,49dvh)] sm:w-[min(425px,59dvh)] sm:h-[min(425px,59dvh)] md:w-[min(485px,63dvh)] md:h-[min(485px,63dvh)] flex items-center justify-center rounded-full cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-black dark:focus-visible:outline-white will-change-transform"
+          >
               {/* Tactile Start/Pause Impulse Ring */}
               <AnimatePresence>
                 {tapPulseKey > 0 && (
@@ -1708,44 +1648,52 @@ export function ClockDisplay({
                     initial={{ scale: 0.88, opacity: 0.7 }}
                     animate={{ scale: 1.08, opacity: 0 }}
                     exit={{ opacity: 0 }}
-                    transition={{ duration: 0.48, ease: [0.16, 1, 0.3, 1] }}
+                    transition={{ duration: 0.44, ease: [0.16, 1, 0.3, 1] }}
                     className="absolute inset-0 rounded-full border-2 border-black dark:border-white pointer-events-none"
                   />
                 )}
               </AnimatePresence>
 
-              {/* Dual Staggered Breathing Kinetic Pulse Rings While Active */}
-            {(isRunning || presencePending) && (
-              <>
-                <motion.span
-                  aria-hidden="true"
-                  initial={{ scale: 0.96, opacity: presencePending ? 0.85 : 0.42 }}
-                  animate={{ scale: 1.06, opacity: 0 }}
-                  transition={{
-                    duration: presencePending ? 1.35 : 2.6,
-                    repeat: Infinity,
-                    ease: 'easeOut',
-                  }}
-                  className={`absolute inset-0 rounded-full pointer-events-none ${
-                    presencePending
-                      ? 'border-2 border-black dark:border-white'
-                      : 'border border-black/45 dark:border-white/50'
-                  }`}
-                />
-                <motion.span
-                  aria-hidden="true"
-                  initial={{ scale: 0.95, opacity: 0.28 }}
-                  animate={{ scale: 1.09, opacity: 0 }}
-                  transition={{
-                    duration: presencePending ? 1.35 : 2.6,
-                    delay: presencePending ? 0.65 : 1.3,
-                    repeat: Infinity,
-                    ease: 'easeOut',
-                  }}
-                  className="absolute inset-0 rounded-full border border-black/25 dark:border-white/30 pointer-events-none"
-                />
-              </>
-            )}
+              {/* Smooth Fade-In/Out Breathing Kinetic Pulse Rings While Active */}
+              <AnimatePresence>
+                {(isRunning || presencePending) && (
+                  <motion.span
+                    key="active-pulse-rings"
+                    aria-hidden="true"
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    exit={{ opacity: 0 }}
+                    transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
+                    className="absolute inset-0 pointer-events-none"
+                  >
+                    <motion.span
+                      initial={{ scale: 0.96, opacity: presencePending ? 0.85 : 0.42 }}
+                      animate={{ scale: 1.06, opacity: 0 }}
+                      transition={{
+                        duration: presencePending ? 1.35 : 2.6,
+                        repeat: Infinity,
+                        ease: 'easeOut',
+                      }}
+                      className={`absolute inset-0 rounded-full pointer-events-none ${
+                        presencePending
+                          ? 'border-2 border-black dark:border-white'
+                          : 'border border-black/45 dark:border-white/50'
+                      }`}
+                    />
+                    <motion.span
+                      initial={{ scale: 0.95, opacity: 0.28 }}
+                      animate={{ scale: 1.09, opacity: 0 }}
+                      transition={{
+                        duration: presencePending ? 1.35 : 2.6,
+                        delay: presencePending ? 0.65 : 1.3,
+                        repeat: Infinity,
+                        ease: 'easeOut',
+                      }}
+                      className="absolute inset-0 rounded-full border border-black/25 dark:border-white/30 pointer-events-none"
+                    />
+                  </motion.span>
+                )}
+              </AnimatePresence>
 
             {/* Session Milestone Shockwave Ripple (25% / 50% / 75%) */}
             <AnimatePresence>
@@ -1785,7 +1733,7 @@ export function ClockDisplay({
 
               {/* 0. Precision 60-Tick Outer Swiss Vernier Perimeter */}
               <g>
-                {vernierTicks.map((t) => {
+                {VERNIER_TICKS.map((t) => {
                   const isCurrentSec = isRunning && t.i === activeSecondTick;
                   return (
                     <line
@@ -1932,6 +1880,7 @@ export function ClockDisplay({
                   ink={primaryInk}
                   invertedInk={invertedInk}
                   digits={digits}
+                  clockFontFamily={clockFontFamily}
                   isLongFormat={isLongFormat}
                   isRunning={isRunning}
                   fractionalSeconds={fractionalSeconds}
@@ -1948,7 +1897,7 @@ export function ClockDisplay({
                   clampedProgress={clampedProgress}
                   clampedUltradian={clampedUltradian}
                   dailyGoalProgressPct={dailyGoalProgressPct}
-                  minimalTicks={minimalTicks}
+                  minimalTicks={MINIMAL_TICKS}
                 />
 
                 {hasFluidWave && (
@@ -1991,6 +1940,7 @@ export function ClockDisplay({
                         ink={invertedInk}
                         invertedInk={primaryInk}
                         digits={digits}
+                        clockFontFamily={clockFontFamily}
                         isLongFormat={isLongFormat}
                         isRunning={isRunning}
                         fractionalSeconds={fractionalSeconds}
@@ -2007,7 +1957,7 @@ export function ClockDisplay({
                         clampedProgress={clampedProgress}
                         clampedUltradian={clampedUltradian}
                         dailyGoalProgressPct={dailyGoalProgressPct}
-                        minimalTicks={minimalTicks}
+                        minimalTicks={MINIMAL_TICKS}
                       />
                     </g>
                   </>
@@ -2034,7 +1984,6 @@ export function ClockDisplay({
               />
             </svg>
           </motion.button>
-        </AnimatePresence>
       </div>
 
       {(format === 'analogue' || format === 'chronograph') && showDialCaption && (
@@ -2046,7 +1995,6 @@ export function ClockDisplay({
           <span className="font-mono-tabular font-bold">{percentageText}</span>
         </div>
       )}
-      {renderFormatSwitcherDots()}
     </div>
   );
-}
+});

@@ -10,8 +10,8 @@
   }
 
   html.eink {
-    --mono-canvas: #f2efe8;
-    --mono-ink: #161614;
+    --mono-canvas: #f2efe6;
+    --mono-ink: #171614;
   }
 
   html.dark {
@@ -25,6 +25,7 @@
     background-color: var(--mono-canvas);
     color: var(--mono-ink);
     scroll-behavior: smooth;
+    transition: background-color 280ms cubic-bezier(0.22, 1, 0.36, 1), color 280ms cubic-bezier(0.22, 1, 0.36, 1);
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     text-rendering: optimizeLegibility;
@@ -34,18 +35,58 @@
     padding: 0;
   }
 
+  /* Authentic Matte E-Ink Paper Surface Tokens */
   html.eink body,
   html.eink .bg-white {
-    background-color: #f2efe8;
+    background-color: #f2efe6;
+  }
+
+  html.eink .bg-white\/90 {
+    background-color: rgba(242, 239, 230, 0.94);
+  }
+
+  html.eink .bg-white\/95 {
+    background-color: rgba(242, 239, 230, 0.97);
   }
 
   html.eink .text-black {
-    color: #161614;
+    color: #171614;
+  }
+
+  html.eink .bg-black {
+    background-color: #1d1c19;
+  }
+
+  html.eink .text-white {
+    color: #f4f1e8;
+  }
+
+  html.eink .border-black {
+    border-color: #1d1c19;
+  }
+
+  html.eink .border-black\/15 {
+    border-color: rgba(23, 22, 20, 0.18);
+  }
+
+  html.eink .border-black\/20 {
+    border-color: rgba(23, 22, 20, 0.22);
+  }
+
+  html.eink .shadow-\[0_14px_40px_rgba\(0\,0\,0\,0\.05\)\],
+  html.eink .shadow-\[0_12px_32px_rgba\(0\,0\,0\,0\.12\)\],
+  html.eink .shadow-\[0_22px_54px_rgba\(0\,0\,0\,0\.42\)\] {
+    box-shadow: 0 2px 0 rgba(23, 22, 20, 0.12);
   }
 
   ::selection {
     background-color: #000000;
     color: #ffffff;
+  }
+
+  html.eink ::selection {
+    background-color: #171614;
+    color: #f2efe6;
   }
 
   html.dark ::selection {
@@ -98,3 +139,92 @@ html.dark .atelier-grid-bg {
   -ms-overflow-style: none;
   scrollbar-width: none;
 }
+
+/* Zero-lag GPU-composited mechanical flip card animations */
+.flip-stage {
+  perspective: 1150px;
+}
+
+.flip-tile-container {
+  container-type: size;
+}
+
+.flip-digit-scale {
+  font-size: 76cqh;
+  line-height: 1;
+}
+
+@keyframes monolithFlipTopDown {
+  0% {
+    transform: rotateX(0deg);
+  }
+  100% {
+    transform: rotateX(-90deg);
+  }
+}
+
+@keyframes monolithFlipBottomUp {
+  0% {
+    transform: rotateX(90deg);
+  }
+  100% {
+    transform: rotateX(0deg);
+  }
+}
+
+@keyframes monolithFlipShadowIn {
+  0% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 0.32;
+  }
+}
+
+@keyframes monolithFlipShadowOut {
+  0% {
+    opacity: 0.34;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+.flip-flap-top {
+  transform-origin: 50% 100%;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  will-change: transform;
+  animation: monolithFlipTopDown 120ms cubic-bezier(0.36, 0.04, 0.88, 0.62) forwards;
+}
+
+.flip-flap-bottom {
+  transform-origin: 50% 0%;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  will-change: transform;
+  animation: monolithFlipBottomUp 145ms cubic-bezier(0.16, 0.82, 0.28, 1) 116ms both;
+}
+
+.flip-shade-top {
+  will-change: opacity;
+  animation: monolithFlipShadowIn 120ms linear forwards;
+}
+
+.flip-shade-bottom {
+  will-change: opacity;
+  animation: monolithFlipShadowOut 145ms ease-out 116ms both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .flip-flap-top,
+  .flip-shade-top,
+  .flip-shade-bottom {
+    display: none;
+  }
+  .flip-flap-bottom {
+    animation: none;
+    transform: rotateX(0deg);
+  }
+}
+

@@ -5,12 +5,14 @@ import {
   MIN_PRESENCE_INTERVAL_MINUTES,
   PhaseType,
   PomodoroSettings,
+  ThemeMode,
   TimerMode,
 } from '../types/pomodoro';
 
 interface EditPageProps {
   timerMode: TimerMode;
   phase: PhaseType;
+  theme?: ThemeMode;
   settings: PomodoroSettings;
   onSwitchMode: (mode: TimerMode) => void;
   onSelectCountdownPhase: (phase: PhaseType) => void;
@@ -42,6 +44,7 @@ function formatEditDuration(totalMinutes: number): string {
 export function EditPage({
   timerMode,
   phase,
+  theme = 'dark',
   settings,
   onSwitchMode,
   onSelectCountdownPhase,
@@ -51,6 +54,7 @@ export function EditPage({
   onResetCountUpDefaults,
   onBack,
 }: EditPageProps) {
+  const isEink = theme === 'eink';
   const countdownRows = [
     {
       id: 'focus' as PhaseType,
@@ -115,9 +119,21 @@ export function EditPage({
   ] as const;
 
   return (
-    <div className="min-h-dvh w-full overflow-x-hidden bg-white dark:bg-black text-black dark:text-white transition-colors duration-200 flex flex-col">
+    <div
+      className={`min-h-dvh w-full overflow-x-hidden transition-colors duration-200 flex flex-col ${
+        isEink
+          ? 'bg-[#f2efe6] text-[#171614]'
+          : 'bg-white dark:bg-black text-black dark:text-white'
+      }`}
+    >
       {/* Full-Screen Dedicated Edit Header (Back · Title · Reset) */}
-      <header className="sticky top-0 z-30 bg-white/90 dark:bg-black/90 backdrop-blur-md border-b border-black/15 dark:border-white/20 pt-[env(safe-area-inset-top)]">
+      <header
+        className={`sticky top-0 z-30 border-b pt-[env(safe-area-inset-top)] ${
+          isEink
+            ? 'bg-[#f2efe6]/95 border-[#171614]/20'
+            : 'bg-white/90 dark:bg-black/90 backdrop-blur-md border-black/15 dark:border-white/20'
+        }`}
+      >
         <div className="max-w-5xl mx-auto px-4 sm:px-8 h-16 flex items-center justify-between gap-2 sm:gap-4">
           <button
             type="button"
@@ -435,7 +451,13 @@ export function EditPage({
           </AnimatePresence>
 
           {/* Presence Verification Check-In Card (Shared for both Countdown & Count Up) */}
-          <section className="min-w-0 rounded-2xl border-2 border-black dark:border-white bg-white dark:bg-black p-5 sm:p-6 space-y-5 shadow-[0_14px_40px_rgba(0,0,0,0.06)] dark:shadow-[0_14px_40px_rgba(255,255,255,0.05)]">
+          <section
+            className={`min-w-0 rounded-2xl border-2 p-5 sm:p-6 space-y-5 ${
+              isEink
+                ? 'border-[#171614] bg-[#EAE5D8] text-[#171614] shadow-[0_3px_0_rgba(23,22,20,0.12)]'
+                : 'border-black dark:border-white bg-white dark:bg-black shadow-[0_14px_40px_rgba(0,0,0,0.06)] dark:shadow-[0_14px_40px_rgba(255,255,255,0.05)]'
+            }`}
+          >
             <div className="flex flex-wrap items-start justify-between gap-4">
               <div className="min-w-0">
                 <div className="inline-flex items-center gap-2 text-base font-bold">
